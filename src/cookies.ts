@@ -1,5 +1,5 @@
 import { CliError, importCommand } from "./errors.ts";
-import { origins, realmPath, record } from "./protocol.ts";
+import { origins, realmPath, record, signInOrigins } from "./protocol.ts";
 
 export interface Cookie {
   name: string;
@@ -11,6 +11,15 @@ export interface Cookie {
 
 const domainRoot = new URL(origins.dashboard).hostname;
 const required = ["KEYCLOAK_IDENTITY", "KEYCLOAK_SESSION", "AUTH_SESSION_ID"];
+const signInHosts = new Set(
+  Object.values(signInOrigins).map((origin) => new URL(origin).hostname)
+);
+
+const portalDomain = (host: string): boolean =>
+  host === domainRoot || host.endsWith(`.${domainRoot}`);
+
+export const portalCookie = ({ domain }: Cookie): boolean =>
+  portalDomain(domain.replace(/^\./u, ""));
 
 const usable = (cookie: Cookie, url: URL, now = Date.now()): boolean => {
   const domain = cookie.domain.replace(/^\./u, "");
@@ -32,7 +41,8 @@ const usable = (cookie: Cookie, url: URL, now = Date.now()): boolean => {
 const parseCookie = (
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Validate data received at the JSON boundary.
   value: unknown,
-  fromExport = false
+  fromExport = false,
+  signIn = false
 ): Cookie | undefined => {
   const { name, value: secret, domain, path, expires } = record(value);
   if (
@@ -54,7 +64,7 @@ const parseCookie = (
   }
   const normalized = domain.toLowerCase();
   const host = normalized.replace(/^\./u, "");
-  if (host !== domainRoot && !host.endsWith(`.${domainRoot}`)) {
+  if (!portalDomain(host) && !(signIn && signInHosts.has(host))) {
     return undefined;
   }
   return {
@@ -123,7 +133,11 @@ export const cookieHeader = (cookies: Cookie[], url: URL): string =>
     .map(({ name, value }) => `${name}=${value}`)
     .join("; ");
 
-const responseCookie = (line: string, url: URL): Cookie | undefined => {
+const responseCookie = (
+  line: string,
+  url: URL,
+  signIn: boolean
+): Cookie | undefined => {
   const [pair, ...attributes] = line.split(";").map((part) => part.trim());
   const separator = pair.indexOf("=");
   if (separator <= 0) {
@@ -155,22 +169,27 @@ const responseCookie = (line: string, url: URL): Cookie | undefined => {
   const path = attrs.get("path") ?? "";
   const defaultPath =
     url.pathname.slice(0, url.pathname.lastIndexOf("/")) || "/";
-  return parseCookie({
-    domain: domain === undefined ? url.hostname : `.${domain}`,
-    expires,
-    name: pair.slice(0, separator),
-    path: path.startsWith("/") ? path : defaultPath,
-    value: pair.slice(separator + 1),
-  });
+  return parseCookie(
+    {
+      domain: domain === undefined ? url.hostname : `.${domain}`,
+      expires,
+      name: pair.slice(0, separator),
+      path: path.startsWith("/") ? path : defaultPath,
+      value: pair.slice(separator + 1),
+    },
+    false,
+    signIn
+  );
 };
 
 export const updateCookies = (
   cookies: Cookie[],
   url: URL,
-  lines: string[]
+  lines: string[],
+  signIn = false
 ): void => {
   for (const line of lines) {
-    const cookie = responseCookie(line, url);
+    const cookie = responseCookie(line, url, signIn);
     if (!cookie) {
       continue;
     }

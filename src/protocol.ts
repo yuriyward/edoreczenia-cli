@@ -4,10 +4,20 @@ export const origins = {
 };
 
 export type PortalOrigin = keyof typeof origins;
-export type BaseUrls = Readonly<Record<PortalOrigin, string>>;
 export type Client = "dashboard" | "app";
 
 export const governmentSignIn = "https://serwis.epuap.gov.pl";
+export const signInOrigins = {
+  epuap: governmentSignIn,
+  government: "https://login.gov.pl",
+  mobile: "https://login.mobywatel.gov.pl",
+};
+export type SignInOrigin = keyof typeof signInOrigins;
+export type Origin = PortalOrigin | SignInOrigin;
+export type BaseUrls = Readonly<
+  Record<PortalOrigin, string> & Partial<Record<SignInOrigin, string>>
+>;
+export const allOrigins = { ...origins, ...signInOrigins };
 export const realmPath = "/auth/realms/EDOR";
 export const oidcPath = `${realmPath}/protocol/openid-connect`;
 export const mailboxPath = "/api/beuis/v2";

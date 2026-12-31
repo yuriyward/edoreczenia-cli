@@ -2,6 +2,7 @@ import type { Listed } from "./letter-shapes.ts";
 
 export const command = "bun run src/cli.ts";
 export const importCommand = `${command} auth import --cookies -`;
+export const qrCommand = `${command} auth login --qr <file.png>`;
 export const statusCommand = `${command} auth status`;
 export const getCommand = `${command} letters get <id> --live`;
 export const listCommand = `${command} letters list --live`;

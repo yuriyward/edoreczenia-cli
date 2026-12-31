@@ -5,6 +5,7 @@ import {
   importCommand,
   listCommand,
   openingNotSent,
+  qrCommand,
   unavailable,
 } from "./errors.ts";
 import { receiveFile } from "./file-idle.ts";
@@ -12,12 +13,14 @@ import type { Mailbox } from "./mailbox-gate.ts";
 import { MailboxClient } from "./mailbox.ts";
 import {
   discoveryPath,
+  allOrigins,
   oidcPath,
   origins,
   portalOrigin,
   realmPath,
 } from "./protocol.ts";
-import type { BaseUrls, Client } from "./protocol.ts";
+import type { BaseUrls, Client, Origin } from "./protocol.ts";
+import { QrTransport } from "./qr-transport.ts";
 
 const userAgent =
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
@@ -100,10 +103,10 @@ export class Portal {
     init: RequestInit,
     signal: AbortSignal,
     recovery = listCommand,
-    opening = false
+    opening = false,
+    host: Origin = portalOrigin(url) ?? denied()
   ): Promise<Response> {
-    const host = portalOrigin(url) ?? denied();
-    const mappedUrl = new URL(this.#bases[host]);
+    const mappedUrl = new URL(this.#bases[host] ?? allOrigins[host]);
     mappedUrl.pathname = url.pathname;
     mappedUrl.search = url.search;
     const method = init.method ?? "GET";
@@ -134,6 +137,17 @@ export class Portal {
     }
     this.#debug?.(`${method} ${url.host} ${path} ${response.status}`);
     return response;
+  }
+
+  qr(cookies: Cookie[]): QrTransport {
+    return new QrTransport(
+      async (url, host, path, init, signal) =>
+        await this.#send(url, path, init, signal, qrCommand, false, host),
+      this.#bases.mobile ?? allOrigins.mobile,
+      cookies,
+      this.#proxy,
+      this.#debug
+    );
   }
 
   async cookieHop(
