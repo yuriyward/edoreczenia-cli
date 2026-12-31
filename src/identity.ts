@@ -59,6 +59,23 @@ interface Exchange {
   verifier: string;
 }
 
+export const callbackProblem = (
+  callback: URL,
+  exchange: Exchange
+): string | undefined => {
+  if (callback.searchParams.has("error")) {
+    return "The authorization callback contains an error.";
+  }
+  if (callback.searchParams.get("state") !== exchange.state) {
+    return "The authorization callback state did not match.";
+  }
+  const code = callback.searchParams.get("code");
+  if (code === null || code === "") {
+    return "The authorization callback has no code.";
+  }
+  return undefined;
+};
+
 export const finishSignIn = async (
   portal: Portal,
   client: Client,
@@ -67,12 +84,7 @@ export const finishSignIn = async (
   signal: AbortSignal
 ): Promise<SignInResult> => {
   const code = callback.searchParams.get("code");
-  if (
-    code === null ||
-    code === "" ||
-    callback.searchParams.get("state") !== exchange.state ||
-    callback.searchParams.has("error")
-  ) {
+  if (code === null || callbackProblem(callback, exchange) !== undefined) {
     return { kind: "outage" };
   }
   const result = await exchangeToken(

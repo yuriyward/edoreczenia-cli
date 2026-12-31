@@ -11,7 +11,7 @@ import {
 import type { Stats } from "node:fs";
 import path from "node:path";
 
-import { qrError, qrInvalid } from "./qr-routes.ts";
+import { qrError, qrInvalid } from "./qr-diagnostics.ts";
 
 const prefix = "data:image/png;base64,";
 const signature = "89504e470d0a1a0a";
@@ -23,11 +23,14 @@ export const pngBytes = (data: string): Buffer => {
     encoded.length > 1024 * 1024 ||
     !/^[A-Za-z0-9+/]+={0,2}$/u.test(encoded)
   ) {
-    throw qrInvalid();
+    throw qrInvalid(
+      "The QR image is not a PNG data URL or exceeds its size limit.",
+      "picture"
+    );
   }
   const bytes = Buffer.from(encoded, "base64");
   if (bytes.subarray(0, 8).toString("hex") !== signature) {
-    throw qrInvalid();
+    throw qrInvalid("The QR image has an invalid PNG signature.", "picture");
   }
   return bytes;
 };
@@ -35,7 +38,9 @@ export const pngBytes = (data: string): Buffer => {
 const fileError = () =>
   qrError(
     "QR_FILE_ERROR",
-    "Could not publish or remove the QR picture. Use a new file in a writable private folder."
+    "Could not publish or remove the QR picture. Use a new file in a writable private folder.",
+    "Could not publish or remove the PNG at the supplied path.",
+    "picture"
   );
 
 export class QrPicture {

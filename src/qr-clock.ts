@@ -28,3 +28,24 @@ export const qrClock: QrClock = {
     }
   },
 };
+
+export const returnBudget = (clock: QrClock, stop: AbortSignal) => {
+  let end = clock.now() + 120_000;
+  return {
+    expired: () => clock.now() >= end,
+    async readChoice(read: (signal: AbortSignal) => Promise<string | null>) {
+      const remaining = end - clock.now();
+      if (remaining <= 0) {
+        clock.deadline(end).throwIfAborted();
+      }
+      try {
+        return await read(
+          AbortSignal.any([stop, clock.deadline(clock.now() + 5 * 60_000)])
+        );
+      } finally {
+        end = clock.now() + remaining;
+      }
+    },
+    signal: () => AbortSignal.any([stop, clock.deadline(end)]),
+  };
+};
