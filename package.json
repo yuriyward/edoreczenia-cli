@@ -1,0 +1,33 @@
+{
+  "name": "edoreczenia-cli",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "lint": "oxlint --type-aware --deny-warnings",
+    "format": "oxfmt --write .",
+    "format:check": "oxfmt --check .",
+    "fix": "oxlint --type-aware --fix && oxfmt --write .",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test --pass-with-no-tests",
+    "dup": "test ! -d src || jscpd src --threshold 0 --min-lines 5 --min-tokens 80 --ignore '**/__tests__/**,**/*.d.ts'",
+    "check": "bun run lint && bun run format:check && bun run typecheck && bun run test && bun run dup"
+  },
+  "dependencies": {
+    "commander": "15.0.0",
+    "saxes": "6.0.0",
+    "yauzl": "3.4.0"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.1",
+    "@types/yauzl": "3.4.0",
+    "jscpd": "5.3.0",
+    "oxfmt": "0.66.0",
+    "oxlint": "1.81.0",
+    "oxlint-plugin-complexity": "2.1.8",
+    "oxlint-tsgolint": "7.0.2001",
+    "typescript": "7.0.2",
+    "ultracite": "7.10.8"
+  }
+}
