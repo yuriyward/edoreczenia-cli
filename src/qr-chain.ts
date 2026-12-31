@@ -11,6 +11,7 @@ import type { QrStep } from "./qr-diagnostics.ts";
 import {
   automaticForm,
   formDetails,
+  isDashboardDecision,
   readFormPage,
   submitRequest,
 } from "./qr-forms.ts";
@@ -82,8 +83,14 @@ export const automatic = (
   step: QrStep,
   expected?: URL
 ): QrRequest => {
+  if (isDashboardDecision(page)) {
+    throw qrInvalid(
+      `The dashboard decision requires a person: ${formDetails(page)}`,
+      step
+    );
+  }
   const candidates = page.forms
-    .filter(automaticForm)
+    .filter((form) => automaticForm(form, page.request.url))
     .flatMap((form) => submitRequest(form, page.request.url) ?? []);
   const allowed = candidates.filter(
     (request) =>

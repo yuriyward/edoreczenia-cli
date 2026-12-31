@@ -1,6 +1,7 @@
 import { parse } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
 
+import { origins, realmPath, signInOrigins } from "./protocol.ts";
 import { fieldNames, qrInvalid } from "./qr-diagnostics.ts";
 import type { QrStep } from "./qr-diagnostics.ts";
 import { qrRequestName } from "./qr-routes.ts";
@@ -253,8 +254,23 @@ export const formDetails = ({ forms, request, status }: FormPage): string => {
   return `${qrRequestName(request, status)}; ${forms.length} form(s), fields [${fieldNames(fields.filter(Boolean))}], controls [${[...kinds].join(", ")}]`;
 };
 
-export const automaticForm = (form: QrForm): boolean => {
-  const controls = form.visible.filter((control) => !isCancel(form, control));
+export const isDashboardDecision = ({ forms, request }: FormPage): boolean =>
+  request.url.origin === origins.dashboard &&
+  request.url.pathname.startsWith(`${realmPath}/login-actions/`) &&
+  forms.some((form) =>
+    form.visible.some((control) => isCancel(form, control))
+  ) &&
+  forms.some((form) =>
+    form.visible.some(
+      (control) => kindOf(control) === "submit" && !isCancel(form, control)
+    )
+  );
+
+export const automaticForm = (form: QrForm, source: URL): boolean => {
+  const controls =
+    source.origin === signInOrigins.epuap
+      ? form.visible.filter((control) => !isCancel(form, control))
+      : form.visible;
   return (
     controls.length === 0 ||
     (controls.length === 1 && kindOf(controls[0]) === "submit")

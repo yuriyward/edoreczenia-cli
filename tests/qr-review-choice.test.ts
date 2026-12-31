@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 
+import { origins, realmPath, signInOrigins } from "../src/protocol.ts";
 import { qrPaths } from "../src/qr-routes.ts";
 import { waitFor } from "./harness.ts";
 import { qrHarness } from "./qr-harness.ts";
-import { endpoint, epuap, form, hidden, html } from "./qr-pages.ts";
+import { endpoint, epuap, form, hidden, html, target } from "./qr-pages.ts";
 
 const privateLabel = "Example person 18001234567";
 const choicePage = `
@@ -108,3 +109,76 @@ test.each([false, true])(
     }
   }
 );
+
+test.each(['<button name="cancel">Cancel</button>', "<button>Anuluj</button>"])(
+  "leaves a dashboard accept and cancel form for the person (%s)",
+  async (cancel) => {
+    const page = target(
+      `${realmPath}/login-actions/sample-decision`,
+      origins.dashboard
+    );
+    const fake = await qrHarness({
+      onRequest(request, url) {
+        if (url.pathname === qrPaths.samlArtifact) {
+          return Response.redirect(page, 303);
+        }
+        if (url.pathname === page.pathname) {
+          return request.method === "GET"
+            ? form(page, `<button name="accept">Accept</button>${cancel}`)
+            : Response.redirect(endpoint, 303);
+        }
+        return null;
+      },
+    });
+    try {
+      const result = await fake.qr();
+      expect(result.events.at(-1)).toMatchObject({
+        event: "failed",
+        step: "return",
+      });
+      const reason = String(result.events.at(-1)?.reason);
+      expect(reason).toContain(
+        `edoreczenia.gov.pl ${realmPath}/login-actions/<path>`
+      );
+      expect(reason).toContain("controls [submit]");
+      expect(
+        fake.calls
+          .filter(({ path }) => path === page.pathname)
+          .map(({ method }) => method)
+      ).toEqual(["GET"]);
+    } finally {
+      await fake.clean();
+    }
+  }
+);
+
+test("the ePUAP continue form can still have a cancel button", async () => {
+  const page = target("/mlpz/sample-continue", signInOrigins.epuap);
+  const fake = await qrHarness({
+    onRequest(request, url) {
+      if (url.pathname === qrPaths.samlArtifact) {
+        return Response.redirect(page, 303);
+      }
+      if (url.pathname === page.pathname) {
+        return request.method === "GET"
+          ? form(
+              page,
+              '<button>Dalej</button><button name="cancel">Anuluj</button>'
+            )
+          : Response.redirect(endpoint, 303);
+      }
+      return null;
+    },
+  });
+  try {
+    const result = await fake.qr();
+    expect(result.code).toBe(0);
+    expect(
+      fake.calls
+        .filter(({ path }) => path === page.pathname)
+        .map(({ method }) => method)
+    ).toEqual(["GET", "POST"]);
+  } finally {
+    await fake.clean();
+  }
+});

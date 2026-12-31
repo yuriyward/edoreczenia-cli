@@ -22,6 +22,8 @@ The command works with piped stdout and closed stdin. Keep stdin open when using
 
 A failed or interrupted QR sign-in preserves the saved session. A concurrent logout or a newer session takes precedence over a waiting QR sign-in. The first status reconnect is immediate. Five consecutive failures end the run with `STATUS_CHANNEL_UNAVAILABLE`, with the same limit for proxied and direct connections. Proxied QR sign-in requires Bun 1.4.4 or newer and routes both HTTP and the WebSocket through the configured proxy. After `signed_in`, run `sync` to update the local copy.
 
+The five-failure limit applies to the newest channel. A timeout and `--debug` report the ignored status message count and a bounded list of key names with digits masked. A dashboard accept/cancel page stops the run and reports the masked path and control kinds.
+
 ## Importing a sign-in
 
 Sign in on the official site in a browser. While the browser is still signed in, export the cookies scoped to the portal’s `/auth/realms/EDOR/` sign-in path. An export taken from the front page can miss the sign-in cookies. Import accepts an array or an object with a `cookies` array. Each cookie has `name`, `value`, `domain`, `path` and an optional `expires` in Unix seconds. Include `KEYCLOAK_IDENTITY`, `KEYCLOAK_SESSION` and `AUTH_SESSION_ID`. Store the export in a private location and remove it after import. Use `--cookies -` to pipe the JSON instead.
