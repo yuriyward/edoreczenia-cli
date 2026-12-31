@@ -35,7 +35,7 @@ const redirectTarget = (mailbox?: string): URL =>
     origins.dashboard
   );
 
-const redirect = (response: Response, current: URL): URL | undefined => {
+export const redirect = (response: Response, current: URL): URL | undefined => {
   const location = response.headers.get("location");
   if (
     location !== null &&
@@ -46,7 +46,7 @@ const redirect = (response: Response, current: URL): URL | undefined => {
   return undefined;
 };
 
-const sameTarget = (url: URL, target: URL): boolean =>
+export const sameTarget = (url: URL, target: URL): boolean =>
   url.origin === target.origin &&
   url.pathname === target.pathname &&
   !url.username &&
@@ -54,17 +54,17 @@ const sameTarget = (url: URL, target: URL): boolean =>
   !url.hash;
 
 interface Exchange {
-  signal: AbortSignal;
   state: string;
   target: URL;
   verifier: string;
 }
 
-const finishSignIn = async (
+export const finishSignIn = async (
   portal: Portal,
   client: Client,
   callback: URL,
-  exchange: Exchange
+  exchange: Exchange,
+  signal: AbortSignal
 ): Promise<SignInResult> => {
   const code = callback.searchParams.get("code");
   if (
@@ -84,9 +84,29 @@ const finishSignIn = async (
       grant_type: "authorization_code",
       redirect_uri: exchange.target.href,
     },
-    exchange.signal
+    signal
   );
   return result.kind === "ok" ? result : { kind: "outage" };
+};
+
+export const startSignIn = (client: Client, mailbox?: string, qr = false) => {
+  const verifier = randomBytes(32).toString("base64url");
+  const state = randomUUID();
+  const target = redirectTarget(mailbox);
+  const url = new URL(`${oidcPath}/auth`, origins[client]);
+  url.search = new URLSearchParams({
+    client_id: clients[client],
+    code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+    code_challenge_method: "S256",
+    nonce: randomUUID(),
+    redirect_uri: target.href,
+    response_type: "code",
+    scope: "openid profile",
+    state,
+    ...(qr && { kc_idp_hint: "mlpz" }),
+    ...(mailbox !== undefined && { login_hint: mailbox }),
+  }).toString();
+  return { state, target, url, verifier };
 };
 
 // oxlint-disable no-await-in-loop -- Each sign-in hop supplies the destination for the next.
@@ -97,21 +117,8 @@ const followSignIn = async (
   signal: AbortSignal,
   mailbox?: string
 ): Promise<SignInResult> => {
-  const verifier = randomBytes(32).toString("base64url");
-  const state = randomUUID();
-  const target = redirectTarget(mailbox);
-  let url = new URL(`${oidcPath}/auth`, origins[client]);
-  url.search = new URLSearchParams({
-    client_id: clients[client],
-    code_challenge: createHash("sha256").update(verifier).digest("base64url"),
-    code_challenge_method: "S256",
-    nonce: randomUUID(),
-    redirect_uri: target.href,
-    response_type: "code",
-    scope: "openid profile",
-    state,
-    ...(mailbox !== undefined && { login_hint: mailbox }),
-  }).toString();
+  const exchange = startSignIn(client, mailbox);
+  let { url } = exchange;
   for (let hop = 0; hop < 12; hop += 1) {
     const response = await portal.cookieHop(url, cookies, signal);
     const destination = redirect(response, url);
@@ -126,13 +133,8 @@ const followSignIn = async (
     ) {
       return { kind: "sign_in" };
     }
-    if (sameTarget(destination, target)) {
-      return await finishSignIn(portal, client, destination, {
-        signal,
-        state,
-        target,
-        verifier,
-      });
+    if (sameTarget(destination, exchange.target)) {
+      return await finishSignIn(portal, client, destination, exchange, signal);
     }
     url = destination;
   }

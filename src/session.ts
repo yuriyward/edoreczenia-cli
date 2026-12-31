@@ -6,19 +6,18 @@ import {
   statusCommand,
   unavailable,
 } from "./errors.ts";
-import {
-  cookieSignIn,
-  discoverMailbox,
-  logoutUnknown,
-  serverLogout,
-} from "./identity.ts";
+import { cookieSignIn, logoutUnknown, serverLogout } from "./identity.ts";
 import { refresh } from "./oauth-tokens.ts";
+import {
+  completeSignIn,
+  cookiesRefused,
+  requireSignIn,
+} from "./session-sign-in.ts";
 import type { SessionStore, Session } from "./session-store.ts";
 import type { Portal } from "./transport.ts";
 import { authTimeout } from "./transport.ts";
 
 export const renewBefore = 60_000;
-const maxAge = 10 * 60 * 60 * 1000;
 
 export const renewalDueAt = (session: Session): number => {
   const { accessEndsAt } = session.tokens;
@@ -64,19 +63,6 @@ const status = (session: Session | null, ended: string | null) => {
   };
 };
 
-const requireSignIn = (kind: "absent" | "expired" | "refused"): CliError => {
-  const messages = {
-    absent: "Import cookies from a fresh sign-in.",
-    expired: "The sign-in reached its maximum lifetime.",
-    refused: "The token and cookie endpoints both refused the session.",
-  };
-  return new CliError(
-    kind === "absent" ? "SESSION_REQUIRED" : "SESSION_ENDED",
-    messages[kind],
-    importCommand
-  );
-};
-
 export class Sessions {
   readonly #store: SessionStore;
   readonly #portal: Portal;
@@ -105,61 +91,46 @@ export class Sessions {
         signal
       );
       if (dashboard.kind === "sign_in") {
-        throw new CliError(
-          "COOKIES_REFUSED",
-          "The saved cookies led back to government sign-in.",
-          importCommand
-        );
+        throw cookiesRefused();
       }
       if (dashboard.kind !== "ok") {
         throw unavailable(importCommand);
       }
-      const selected = await discoverMailbox(
+      const replacement = await completeSignIn(
         this.#portal,
         dashboard.tokens,
+        cookies,
+        started,
+        cookieExpiry,
         signal
       );
-      const app = await cookieSignIn(
-        this.#portal,
-        "app",
-        cookies,
-        signal,
-        selected.mailbox.address
-      );
-      if (app.kind === "sign_in") {
-        throw new CliError(
-          "COOKIES_REFUSED",
-          "The saved cookies led back to government sign-in.",
-          importCommand
-        );
-      }
-      if (app.kind !== "ok") {
-        throw unavailable(importCommand);
-      }
-      const signedInAt = Math.min(
-        started,
-        selected.signedInAt ??
-          (Number.isFinite(cookieExpiry) ? cookieExpiry - maxAge : started)
-      );
-      const endsAt = Math.min(signedInAt + maxAge, cookieExpiry);
-      if (endsAt <= Date.now()) {
-        throw requireSignIn("expired");
-      }
-      const replacement: Session = {
-        cookies,
-        endsAt,
-        hasCompanyMailbox: selected.hasCompanyMailbox,
-        lastRenewalAt: null,
-        mailbox: selected.mailbox,
-        signedInAt,
-        tokens: app.tokens,
-      };
       return {
         newGeneration: true,
         replacement,
         result: status(replacement, null),
       };
     });
+  }
+
+  async installSignIn(
+    replacement: Session,
+    generation: number,
+    signal: AbortSignal
+  ) {
+    return await this.#store.change((current) => {
+      if (current.generation !== generation) {
+        throw new CliError(
+          "SESSION_CHANGED",
+          "The saved session changed during QR sign-in.",
+          statusCommand
+        );
+      }
+      return {
+        newGeneration: true,
+        replacement,
+        result: status(replacement, null),
+      };
+    }, signal);
   }
 
   async logout() {

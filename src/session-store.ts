@@ -103,9 +103,10 @@ const read = (db: Database): Snapshot => {
     : empty;
 };
 
-const begin = async (db: Database): Promise<void> => {
+const begin = async (db: Database, signal?: AbortSignal): Promise<void> => {
   const deadline = Date.now() + 40_000;
   for (;;) {
+    signal?.throwIfAborted();
     try {
       db.run("PRAGMA journal_mode = WAL");
       db.run("BEGIN IMMEDIATE");
@@ -162,7 +163,8 @@ export class SessionStore {
   }
 
   async change<T>(
-    operation: (current: Snapshot) => Promise<Update<T>>
+    operation: (current: Snapshot) => Update<T> | Promise<Update<T>>,
+    signal?: AbortSignal
   ): Promise<T> {
     const db = privateDatabase(this.#directory, "session.db");
     if (!db) {
@@ -171,7 +173,8 @@ export class SessionStore {
     try {
       db.run("PRAGMA busy_timeout = 0");
       db.run("PRAGMA secure_delete = ON");
-      await begin(db);
+      await begin(db, signal);
+      signal?.throwIfAborted();
       db.run(`CREATE TABLE IF NOT EXISTS session (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
         generation INTEGER NOT NULL,
@@ -181,6 +184,7 @@ export class SessionStore {
       db.run("INSERT OR IGNORE INTO session VALUES (1, 0, NULL, NULL)");
       const current = read(db);
       const update = await operation(current);
+      signal?.throwIfAborted();
       if (update.replacement !== undefined) {
         const generation =
           current.generation + (update.newGeneration === true ? 1 : 0);
