@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { lstatSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 
 import { record, signInOrigins } from "../src/protocol.ts";
 import { codeLifetime, replaceEarly } from "../src/qr-code.ts";
@@ -279,8 +279,7 @@ test("Ctrl-C leaves the old session and removes the picture in a noninteractive 
       fake.png,
     ]);
     try {
-      await waitFor(() => fake.waiting() === 1);
-      expect(await Bun.file(fake.png).exists()).toBe(true);
+      await waitFor(() => fake.waiting() === 1 && existsSync(fake.png));
       proc.kill("SIGINT");
       const result = await output;
       failed(result, "SIGN_IN_STOPPED");
