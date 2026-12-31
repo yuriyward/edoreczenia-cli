@@ -8,6 +8,7 @@ import { Command, CommanderError } from "commander";
 import { version } from "../package.json";
 import { ArchiveDb } from "./archive-db.ts";
 import type { ArchiveCheckpoint } from "./archive-parts.ts";
+import { registerAuth } from "./auth-commands.ts";
 import {
   CliError,
   command,
@@ -15,32 +16,21 @@ import {
   getCommand,
   importCommand,
   listCommand,
+  qrCommand,
   syncCommand,
   usage,
 } from "./errors.ts";
-import { keep } from "./keep.ts";
 import { decimal, registerLetters } from "./letter-commands.ts";
 import type { BaseUrls } from "./protocol.ts";
 import { configuredProxy, proxyUrl } from "./proxy-option.ts";
+import { qrClock } from "./qr-clock.ts";
+import type { QrClock } from "./qr-clock.ts";
 import { SessionStore } from "./session-store.ts";
 import { Sessions, stateFailure } from "./session.ts";
 import { sync } from "./sync.ts";
 import { Portal } from "./transport.ts";
 
 const prefix = { schemaVersion: 1 };
-
-// oxlint-disable-next-line anti-slop/no-unknown-returns -- Validate data received at the JSON boundary.
-const cookieInput = async (filename: string): Promise<unknown> => {
-  try {
-    return await (filename === "-" ? Bun.stdin : Bun.file(filename)).json();
-  } catch {
-    throw new CliError(
-      "COOKIE_INPUT_INVALID",
-      "Supply a readable JSON cookie export.",
-      importCommand
-    );
-  }
-};
 
 const invocationError = (error: CommanderError): CliError => {
   const required = new Map([
@@ -65,9 +55,22 @@ const invocationError = (error: CommanderError): CliError => {
 interface Output {
   stdout: (data: string) => void;
   stderr: (data: string) => void;
+  flush?: (data: string) => Promise<void>;
 }
 
 const terminal: Output = {
+  flush: async (data) => {
+    const sent = Promise.withResolvers<undefined>();
+    // oxlint-disable-next-line promise/prefer-await-to-callbacks -- Wait for the stream to flush this complete record.
+    process.stdout.write(data, (error) => {
+      if (error) {
+        sent.reject(error);
+      } else {
+        sent.resolve();
+      }
+    });
+    await sent.promise;
+  },
   stderr: (data) => {
     process.stderr.write(data);
   },
@@ -79,11 +82,12 @@ const terminal: Output = {
 const programFor = (
   output: Output,
   bases?: BaseUrls,
-  checkpoint?: ArchiveCheckpoint
+  checkpoint?: ArchiveCheckpoint,
+  clock = qrClock
 ): Command => {
   const program = new Command("edoreczenia-cli")
     .description(
-      "Read your personal e-Doręczenia mailbox. JSON results go to stdout and errors to stderr."
+      "Read your personal e-Doręczenia mailbox. JSON results and sign-in events go to stdout. Diagnostics go to stderr."
     )
     .version(version)
     .option("--state-dir <path>", "Use an owner-only session directory")
@@ -107,6 +111,7 @@ const programFor = (
       "after",
       `
 Examples
+  ${qrCommand}
   ${command} auth import --cookies -
   ${syncCommand}
   ${command} changes --after 0
@@ -172,49 +177,20 @@ Examples
     );
   };
 
-  const auth = program
-    .command("auth")
-    .description("Import, inspect or end a personal session");
-  auth
-    .command("import")
-    .description("Import browser cookies and select the personal mailbox")
-    .requiredOption(
-      "--cookies <file>",
-      "Read the cookie JSON from a file or from stdin with -"
-    )
-    .action(async ({ cookies }: { cookies: string }) => {
-      emit(
-        await context()
-          .online()
-          .sessions.import(await cookieInput(cookies))
-      );
-    });
-  auth
-    .command("status")
-    .description("Show saved session state without contacting the portal")
-    .action(() => {
-      emit(
-        new Sessions(
-          new SessionStore(context().directory),
-          new Portal(bases)
-        ).status()
-      );
-    });
-  auth
-    .command("logout")
-    .description("End the portal session and clear the local session")
-    .action(async () => {
-      emit(await context().online().sessions.logout());
-    });
-
-  auth
-    .command("keep")
-    .description("Renew the saved session until it ends")
-    .action(async () => {
-      const { directory, online } = context();
-      const { sessions } = online();
-      emit(await keep(directory, sessions));
-    });
+  registerAuth(
+    program,
+    context,
+    emit,
+    async (event) => {
+      const line = `${JSON.stringify({ ...prefix, ...event })}\n`;
+      if (output.flush) {
+        await output.flush(line);
+      } else {
+        output.stdout(line);
+      }
+    },
+    clock
+  );
 
   program
     .command("sync")
@@ -264,15 +240,19 @@ export const run = async (
   argv: string[],
   bases?: BaseUrls,
   output: Output = terminal,
-  checkpoint?: ArchiveCheckpoint
+  checkpoint?: ArchiveCheckpoint,
+  clock?: QrClock
 ): Promise<number> => {
-  const program = programFor(output, bases, checkpoint);
+  const program = programFor(output, bases, checkpoint, clock);
   try {
     await program.parseAsync(argv, { from: "user" });
     return 0;
   } catch (error) {
-    if (error instanceof CommanderError && error.exitCode === 0) {
-      return 0;
+    if (
+      error instanceof CommanderError &&
+      (error.exitCode === 0 || error.code === "qr.failed")
+    ) {
+      return error.exitCode;
     }
     let failure = stateFailure();
     if (error instanceof CliError) {
