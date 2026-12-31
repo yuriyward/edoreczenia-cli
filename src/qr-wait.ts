@@ -40,24 +40,26 @@ interface Waiting {
   emit: (event: CodeEvent) => Promise<void>;
 }
 
-interface Winner {
+interface ScanState {
+  newestCode: number;
   scan?: Scan;
 }
 
 const monitor = async (
   connection: Promise<Scan | null>,
   active: AbortSignal,
-  winner: Winner,
-  complete: AbortController
+  state: ScanState,
+  complete: AbortController,
+  codeNumber: number
 ): Promise<void> => {
   try {
     const scan = await connection;
     if (scan && !active.aborted) {
-      winner.scan = scan;
+      state.scan = scan;
       complete.abort();
     }
   } catch (error) {
-    if (!active.aborted) {
+    if (!active.aborted && codeNumber === state.newestCode) {
       complete.abort(error);
     }
   }
@@ -72,7 +74,7 @@ export const waitForScan = async (
   const complete = new AbortController();
   const signal = AbortSignal.any([wait.signal, complete.signal]);
   const channels: Promise<void>[] = [];
-  const winner: Winner = {};
+  const state: ScanState = { newestCode: 0 };
   try {
     for (let codeNumber = 1; ; codeNumber += 1) {
       signal.throwIfAborted();
@@ -83,9 +85,10 @@ export const waitForScan = async (
         signal,
         clock.deadline(expiresAt + codeGrace),
       ]);
+      state.newestCode = codeNumber;
       const ready = Promise.withResolvers<undefined>();
       const connection = watchCode(qr, topic, clock, active, ready.resolve);
-      channels.push(monitor(connection, active, winner, complete));
+      channels.push(monitor(connection, active, state, complete, codeNumber));
       await Promise.race([ready.promise, untilAbort(active)]);
       signal.throwIfAborted();
       if (active.aborted) {
@@ -110,8 +113,8 @@ export const waitForScan = async (
       );
     }
   } catch (error) {
-    if (winner.scan) {
-      return winner.scan;
+    if (state.scan) {
+      return state.scan;
     }
     signal.throwIfAborted();
     throw error;

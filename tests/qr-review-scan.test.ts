@@ -45,6 +45,47 @@ test("the old topic can win after replacement and posts a single artifact", asyn
   }
 });
 
+test("five failures on the old channel leave the newest code scannable", async () => {
+  let dropOld = false;
+  const fake = await qrHarness({
+    act: (code) => (code === 1 && dropOld ? "drop" : "wait"),
+  });
+  try {
+    const run = fake.qr(["--wait", "6"], ({ event }) => {
+      if (event === "code_ready") {
+        fake.advance(codeLifetime - replaceEarly);
+      }
+    });
+    try {
+      await waitFor(() => fake.subscriptions.includes(2));
+      dropOld = true;
+      fake.disconnect(1);
+      await waitFor(
+        () => fake.subscriptions.filter((code) => code === 1).length === 5
+      );
+      await Bun.sleep(25);
+      fake.confirm(2);
+      const timer = setTimeout(() => {
+        fake.advance(6 * 60_000);
+      }, 200);
+      const result = await run;
+      clearTimeout(timer);
+      expect(result.code).toBe(0);
+      expect(result.events.map(({ event }) => event)).toEqual([
+        "code_ready",
+        "code_replaced",
+        "confirmed",
+        "signed_in",
+      ]);
+    } finally {
+      fake.advance(6 * 60_000);
+      await run;
+    }
+  } finally {
+    await fake.clean();
+  }
+});
+
 test("non-confirmation status payloads are ignored until the confirmation", async () => {
   const fake = await qrHarness({
     statuses: [

@@ -239,6 +239,7 @@ export const fakeQr = (plan: Plan = {}) => {
     calls,
     choices,
     confirm: status.confirm,
+    disconnect: status.disconnect,
     server,
     setup,
     subscriptions: status.subscriptions,

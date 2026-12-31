@@ -90,5 +90,13 @@ export const fakeQrStatus = (plan: StatusPlan) => {
     }
   };
 
-  return { confirm, socketMessage, subscriptions, waiting: () => waiting };
+  return {
+    confirm,
+    disconnect: (number: number) => {
+      sockets.get(number)?.close();
+    },
+    socketMessage,
+    subscriptions,
+    waiting: () => waiting,
+  };
 };
