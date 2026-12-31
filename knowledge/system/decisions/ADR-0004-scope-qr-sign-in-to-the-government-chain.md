@@ -21,11 +21,15 @@ How can a person sign in with mObywatel from a piped CLI while the current sessi
 
 ## Outcome
 
-Give QR login a separate request list for the e-Doręczenia, ePUAP, login.gov.pl and mObywatel sign-in steps. Match each target by scheme, host, method and path, and check fixed form fields. Accept the status artifact only for the login.gov.pl SAML consumer at `/login/SingleSignOnClientService`. Use parsed HTML to submit hidden forms and recognize ePUAP choices. Select a single explicit personal option or let the caller use an ID based on the displayed label in a fresh run. Import and renewal retain their existing stop at government sign-in.
+Give QR login a separate HTTPS request list. Before confirmation, match the observed paths, methods, query keys, and fixed fields. After confirmation, resolve the supplied action against login.gov.pl and send its artifact to the `/login/` subtree on that host. Allow GET and POST with arbitrary queries on `serwis.epuap.gov.pl/mlpz/`, `login.gov.pl/login/`, and the dashboard realm's `broker/` and `login-actions/` subtrees. The live metadata names the login.gov.pl SAML consumer and ePUAP context address with HTTP-Artifact binding. Import and renewal continue to stop at the government sign-in boundary.
 
-Keep QR cookies in a separate in-memory jar. After the code exchange and personal mailbox selection, use the same session assembly as import. Save the portal cookies and app tokens through the existing SQLite write transaction and advance the generation. Verify the starting generation at commit so a concurrent logout or sign-in wins. This keeps the write lock free while the owner scans.
+Parse HTML and submit the sole allowed automatic form without interactive inputs. An ePUAP choice uses its options form and the first submit button when it accompanies a radio group or select. Select a single explicit personal option or use the caller's choice ID. Compute IDs from the original normalized label and mask digit runs of six or more in the printed label. An opt-in stdin answer gives the caller five minutes to finish the same scan.
 
-Publish the picture as a new mode-0600 file and rename replacements into place. Reconnect the status channel to the current code until its rotation deadline. Allow the configured proxy to carry both the HTTP calls and the WebSocket upgrade. Require Bun 1.4.4 or newer for proxied QR login. Keep credentials and response bodies out of diagnostics.
+Keep QR cookies in a separate in-memory jar with the listed government parent domains. After the code exchange and personal mailbox selection, use the import session assembly and commit the portal cookies and app tokens through the SQLite write transaction. Accept a generation advance caused solely by the saved session expiring or being refused. A competing logout or newer sign-in takes precedence. The write lock stays free while the owner scans.
+
+Subscribe before publishing each mode-0600 picture. Rotate by rename ten seconds before estimated expiry, keep the old channel until its expiry plus 30 seconds, and use the first confirmation. Ignore status payloads that lack confirmation data. The first reconnect skips the info request and runs immediately. Five consecutive failures end the run. Route HTTP and WebSocket traffic through the configured proxy, with Bun 1.4.4 or newer for a proxied run.
+
+Cap the scan wait at 25 minutes. The return chain and token exchange share a separate two-minute budget, with 30 seconds per request. Pause that budget while reading an opt-in stdin choice. Report the failed check, protocol step, masked request metadata and the QR recovery command.
 
 ## Alternatives
 
@@ -52,3 +56,4 @@ Publish the picture as a new mode-0600 file and rename replacements into place. 
 
 - EXP-261231-qr-plain-http recorded QR endpoint reachability.
 - EXP-261231-qr-sign-in recorded the live pre-scan chain and synthetic scans, choices, proxy routing and session preservation.
+- EXP-261231-qr-review recorded the red regressions, the synthetic post-scan checks and two live QR issues and WebSocket upgrades without a scan.

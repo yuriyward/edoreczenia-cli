@@ -5,7 +5,7 @@
 Run `bun run src/cli.ts --help` and use `auth --help` or `letters --help` for command options.
 
 - `auth import --cookies -` starts a CLI session from a browser cookie export. `auth status` reads the saved state. `auth logout` clears it and requests server sign-out. On `LOGOUT_UNCONFIRMED`, verify sign-out in the browser.
-- `auth login --qr <file.png>` starts a mObywatel sign-in at a fresh private path. Read each JSON event as it arrives. Share only the latest picture or deep link with the person signing in. On `CHOICE_NEEDED`, start again with `--choose <id>` from `choice_needed`. Check the final `signed_in` or `failed` event. A configured proxy must carry the status WebSocket.
+- `auth login --qr <file.png>` starts a mObywatel sign-in at a fresh private path. Read each JSON event as it arrives. Share only the latest picture or deep link with the person signing in. With `--choose -`, answer `choice_needed` by writing an offered ID and a newline to stdin within five minutes. On `CHOICE_NEEDED`, start again with `--choose <id>`. Check the final `signed_in` or `failed` event. Use `step` and `reason` to diagnose a failure. A configured proxy must carry the status WebSocket.
 - `auth keep` renews one existing session and emits one `session_ended` record. `--proxy <url>` or `EDORECZENIA_PROXY` applies to every live request.
 - Letter commands may renew the session. On `PORTAL_UNAVAILABLE`, retry after recovery. On `SESSION_ENDED`, sign in again, then run `auth import --cookies -`.
 - Run `sync` to update the local copy. Retry after interruption. Check `complete` and folder totals for inventory coverage, and `partsFailed` for incomplete content. `changes --after <seq>` starts after the last event the caller acted on.

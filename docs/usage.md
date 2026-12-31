@@ -8,19 +8,19 @@ The [README](../README.md) has the short version. Run `bun run src/cli.ts --help
 bun run src/cli.ts auth login --qr /path/to/private/sign-in.png --wait 15
 ```
 
-Use a new path in a private, writable folder. Scan the current picture with mObywatel, or open the event's deep link on the phone with the app installed, then confirm. The wait defaults to 15 minutes and accepts up to 60. Each picture is mode 0600. The CLI replaces it atomically at the same path about 10 seconds before the estimated five-minute code expiry. It removes the picture on completion, failure, Ctrl-C or SIGTERM.
+Use a new path in a private, writable folder. Scan the current picture with mObywatel, or open the event's deep link on the phone with the app installed, then confirm. The wait defaults to 15 minutes and accepts up to 25. Each picture is mode 0600. The CLI subscribes before publishing the picture and replaces it atomically about 10 seconds before the estimated five-minute expiry. It listens for a confirmation from the prior code until 30 seconds after that code's estimated expiry. The first confirmation wins. The CLI removes the picture on completion, failure, Ctrl-C or SIGTERM.
 
-The command works with piped stdout and closed stdin. Each line is a complete JSON record with `schemaVersion: 1` and an `event` field.
+The command works with piped stdout and closed stdin. Keep stdin open when using `--choose -`. Each output line is a complete JSON record with `schemaVersion: 1` and an `event` field.
 
 | Event | Fields and action |
 | --- | --- |
 | `code_ready`, `code_replaced` | `path` is absolute, `deepLink` opens mObywatel, `expiresAt` is UTC and `codeNumber` starts at 1. Use the latest event. Keep the link and image private. |
-| `confirmed` | The app accepted the scan. Wait for the session result. |
-| `choice_needed` | `options` contains `id` and `label` for each choice. The CLI selects a single clearly personal option automatically. For other choices it ends with `CHOICE_NEEDED`. Run `auth login --qr <file.png> --choose <id>` to start again. |
+| `confirmed` | The app accepted the scan. The remaining requests have two minutes in total and 30 seconds per request. Time spent waiting for a choice on stdin is outside that budget. |
+| `choice_needed` | `options` contains `id` and `label` for each choice. The CLI masks runs of six or more digits in labels and selects a single clearly personal option automatically. With `--choose -`, send an offered ID followed by a newline within five minutes. Otherwise the command ends with `CHOICE_NEEDED` and you can start again with `auth login --qr <file.png> --choose <id>`. |
 | `signed_in` | `data` has the same fields as `auth status`. The process exits 0. |
-| `failed` | `code` is stable, `message` describes the failure and `next` gives the next command. The process exits 1. On `SIGN_IN_TIMEOUT`, start a fresh QR sign-in. |
+| `failed` | `code` is stable and `step` names the part of sign-in. `reason` gives the failed check and available request context with IDs masked. `message` describes the failure and `next` gives a QR command. The process exits 1. On `SIGN_IN_TIMEOUT`, start a fresh QR sign-in. |
 
-A failed or interrupted QR sign-in preserves the saved session. With a configured proxy, both the sign-in requests and the status WebSocket use it. If the upgrade fails through the proxy, `QR_PROXY_UNAVAILABLE` gives the recovery. Proxied QR sign-in requires Bun 1.4.4 or newer. After `signed_in`, run `sync` to update the local copy.
+A failed or interrupted QR sign-in preserves the saved session. A concurrent logout or a newer session takes precedence over a waiting QR sign-in. The first status reconnect is immediate. Five consecutive failures end the run with `STATUS_CHANNEL_UNAVAILABLE`, with the same limit for proxied and direct connections. Proxied QR sign-in requires Bun 1.4.4 or newer and routes both HTTP and the WebSocket through the configured proxy. After `signed_in`, run `sync` to update the local copy.
 
 ## Importing a sign-in
 
