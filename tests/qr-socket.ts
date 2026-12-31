@@ -12,6 +12,7 @@ export const tokenFor = (number: number): string =>
 export interface StatusPlan {
   act?: (issue: number, socket: number) => "confirm" | "drop" | "wait";
   action?: string;
+  artifactKey?: string;
   statuses?: string[];
 }
 
@@ -38,7 +39,7 @@ export const fakeQrStatus = (plan: StatusPlan) => {
         JSON.stringify({
           action:
             plan.action ?? `${signInOrigins.government}${qrPaths.samlArtifact}`,
-          samlart: sampleArtifact,
+          [plan.artifactKey ?? "samlart"]: sampleArtifact,
         })
       );
     }

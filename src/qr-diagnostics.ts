@@ -49,3 +49,24 @@ export const fieldNames = (names: Iterable<string>): string =>
         : "<field>"
     )
     .join(", ");
+
+export const ignoredQrStatuses = () => {
+  let count = 0;
+  const keys = new Set<string>();
+  return {
+    add(names: string[]): void {
+      count += 1;
+      for (const name of names) {
+        if (keys.size === 20) {
+          break;
+        }
+        const masked = name.replaceAll(/\p{Nd}+/gu, "#").slice(0, 40);
+        keys.add(/^[\p{L}_.:[\]#-]+$/u.test(masked) ? masked : "<key>");
+      }
+    },
+    summary: () =>
+      `Ignored ${count} status message(s); keys [${[...keys].join(", ")}].`,
+  };
+};
+
+export type IgnoredQrStatuses = ReturnType<typeof ignoredQrStatuses>;

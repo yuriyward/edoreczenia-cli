@@ -5,7 +5,7 @@ import type { Cookie } from "./cookies.ts";
 import { signInOrigins } from "./protocol.ts";
 import type { Origin } from "./protocol.ts";
 import type { QrClock } from "./qr-clock.ts";
-import { qrError } from "./qr-diagnostics.ts";
+import { ignoredQrStatuses, qrError } from "./qr-diagnostics.ts";
 import type { QrStep } from "./qr-diagnostics.ts";
 import { qrPaths, qrRequestName, qrRoute } from "./qr-routes.ts";
 import type { QrRequest } from "./qr-routes.ts";
@@ -58,6 +58,7 @@ const proxyUpgrade = (
 };
 
 export class QrTransport {
+  readonly ignoredStatuses = ignoredQrStatuses();
   readonly #send: QrSend;
   readonly #mobileBase: string;
   readonly #proxy?: URL;
@@ -158,6 +159,12 @@ export class QrTransport {
         step
       );
     }
+  }
+
+  reportIgnoredStatuses(): string {
+    const summary = this.ignoredStatuses.summary();
+    this.#debug?.(summary);
+    return summary;
   }
 
   connect(): WebSocket {

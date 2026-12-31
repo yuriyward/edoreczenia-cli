@@ -105,10 +105,16 @@ const attemptStatus = async (
       await socketInfo(qr, clock, signal);
     }
     signal.throwIfAborted();
-    const scan = await readScan(qr.connect(), topic, signal, () => {
-      subscribedAt = clock.now();
-      ready();
-    });
+    const scan = await readScan(
+      qr.connect(),
+      topic,
+      signal,
+      () => {
+        subscribedAt = clock.now();
+        ready();
+      },
+      qr.ignoredStatuses
+    );
     return {
       healthy:
         subscribedAt !== undefined && clock.now() - subscribedAt >= 10_000,

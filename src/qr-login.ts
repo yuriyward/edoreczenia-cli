@@ -13,6 +13,7 @@ import { readChoiceLine } from "./qr-input.ts";
 import type { QrInput } from "./qr-input.ts";
 import { QrPicture } from "./qr-picture.ts";
 import { resumeGovernment } from "./qr-return.ts";
+import type { Scan } from "./qr-stomp.ts";
 import { waitForScan } from "./qr-wait.ts";
 import type { CodeEvent } from "./qr-wait.ts";
 import { completeSignIn } from "./session-sign-in.ts";
@@ -48,6 +49,7 @@ interface Flow {
   stop: AbortSignal;
   step: QrStep;
   context?: string;
+  ignoredStatuses?: string;
   scanDeadline?: AbortSignal;
   budget?: ReturnType<typeof returnBudget>;
 }
@@ -106,7 +108,12 @@ const prepareSession = async (
   flow.step = "provider";
   await startMobile(qr, signal);
   flow.step = "channel";
-  const scan = await waitForScan(qr, { clock, emit, picture, signal });
+  let scan: Scan;
+  try {
+    scan = await waitForScan(qr, { clock, emit, picture, signal });
+  } finally {
+    flow.ignoredStatuses = qr.reportIgnoredStatuses();
+  }
   flow.step = "confirmation";
   const budget = returnBudget(clock, stop);
   flow.budget = budget;
@@ -192,6 +199,8 @@ const qrFailure = (error: unknown, flow: Flow): QrEvent => {
     );
   }
   const detail = failure instanceof QrError ? failure.reason : failure.message;
+  const timedOut =
+    failure.code === "SIGN_IN_TIMEOUT" || failure.code === "CHOICE_TIMEOUT";
   return {
     code: failure.code,
     event: "failed",
@@ -200,7 +209,9 @@ const qrFailure = (error: unknown, flow: Flow): QrEvent => {
       failure.code === "CHOICE_NEEDED"
         ? `${qrCommand} --choose <id>`
         : qrCommand,
-    reason: flow.context === undefined ? detail : `${detail} ${flow.context}`,
+    reason: [detail, flow.context, timedOut ? flow.ignoredStatuses : undefined]
+      .filter(Boolean)
+      .join(" "),
     step: (failure instanceof QrError ? failure.step : undefined) ?? flow.step,
   };
 };

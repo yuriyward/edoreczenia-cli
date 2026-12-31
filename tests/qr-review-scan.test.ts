@@ -68,6 +68,85 @@ test("non-confirmation status payloads are ignored until the confirmation", asyn
   }
 });
 
+test("timeout and debug report only bounded, masked keys from ignored messages", async () => {
+  const keys = Array.from(
+    { length: 24 },
+    (_, index) => `sample-${String.fromCodePoint(97 + index)}`
+  );
+  const example = {
+    status12: "sample-secret-value",
+    ["long".repeat(12)]: "sample-secret-value",
+    ...Object.fromEntries(keys.map((key) => [key, "sample-secret-value"])),
+  };
+  const fake = await qrHarness({
+    act: () => "wait",
+    statuses: [
+      JSON.stringify(example),
+      "sample-non-json",
+      '{"status12":"sample-secret-value"}',
+    ],
+  });
+  try {
+    const run = fake.qr(["--wait", "1"]);
+    try {
+      await waitFor(() => fake.waiting() === 1);
+      await Bun.sleep(15);
+    } finally {
+      fake.advance(60_000);
+    }
+    const result = await run;
+    expect(result.events.at(-1)).toMatchObject({
+      code: "SIGN_IN_TIMEOUT",
+      step: "channel",
+    });
+    const reason = String(result.events.at(-1)?.reason);
+    const summary =
+      /Ignored 3 status message\(s\); keys \[(?<keys>[^\]]*)\]\./u.exec(reason);
+    expect(summary).not.toBeNull();
+    const savedKeys = summary?.groups?.keys.split(", ") ?? [];
+    expect(savedKeys).toHaveLength(20);
+    expect(savedKeys).toContain("status#");
+    expect(savedKeys).toContain("long".repeat(10));
+    expect(savedKeys.every((key) => key.length <= 40)).toBe(true);
+    expect(result.stderr).toContain(summary?.[0] ?? "missing summary");
+    for (const secret of [
+      "sample-secret-value",
+      "sample-non-json",
+      "status12",
+    ]) {
+      expect(reason).not.toContain(secret);
+      expect(result.stderr).not.toContain(secret);
+    }
+  } finally {
+    await fake.clean();
+  }
+});
+
+test.each(["SAMLart", "SaMlArT"])(
+  "confirms with the artifact field %s",
+  async (artifactKey) => {
+    const fake = await qrHarness({ artifactKey });
+    try {
+      const run = fake.qr(["--wait", "1"]);
+      try {
+        await waitFor(() => fake.subscriptions.length === 1);
+        await Bun.sleep(15);
+      } finally {
+        fake.advance(60_000);
+      }
+      const result = await run;
+      expect(result.code).toBe(0);
+      expect(result.events.map(({ event }) => event)).toEqual([
+        "code_ready",
+        "confirmed",
+        "signed_in",
+      ]);
+    } finally {
+      await fake.clean();
+    }
+  }
+);
+
 test("publishes after subscribing and uses the raw token in the deep link", async () => {
   const fake = await qrHarness({ act: () => "wait" });
   try {

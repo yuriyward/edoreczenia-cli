@@ -1,4 +1,6 @@
 import { record, string } from "./protocol.ts";
+import type { JsonObject } from "./protocol.ts";
+import type { IgnoredQrStatuses } from "./qr-diagnostics.ts";
 
 const heartbeat = 10_000;
 const maxFrame = 256 * 1024;
@@ -10,17 +12,23 @@ export interface Scan {
 
 type StatusSocket = WebSocket & Partial<Pick<Bun.WebSocket, "terminate">>;
 
-const confirmed = (body: string): Scan | undefined => {
+const statusMessage = (body: string): JsonObject => {
   try {
-    const { action, samlart } = record(JSON.parse(body));
-    const destination = string(action);
-    const artifact = string(samlart);
-    return destination !== undefined && artifact !== undefined
-      ? { action: destination, artifact }
-      : undefined;
+    return record(JSON.parse(body));
   } catch {
-    return undefined;
+    return {};
   }
+};
+
+const confirmed = (status: JsonObject): Scan | undefined => {
+  const action = string(status.action);
+  const key = Object.keys(status).find(
+    (name) => name.toLowerCase() === "samlart"
+  );
+  const artifact = key === undefined ? undefined : string(status[key]);
+  return action !== undefined && artifact !== undefined
+    ? { action, artifact }
+    : undefined;
 };
 
 const intervals = (headers: string) => {
@@ -44,6 +52,7 @@ class Stomp {
   readonly #topic: string;
   readonly #done: (scan?: Scan) => void;
   readonly #subscribed: () => void;
+  readonly #ignored: IgnoredQrStatuses;
   #state: "opening" | "connecting" | "subscribed" = "opening";
   #buffer = "";
   #output?: ReturnType<typeof setInterval>;
@@ -54,12 +63,14 @@ class Stomp {
     socket: StatusSocket,
     topic: string,
     done: (scan?: Scan) => void,
-    subscribed: () => void
+    subscribed: () => void,
+    ignored: IgnoredQrStatuses
   ) {
     this.#socket = socket;
     this.#topic = topic;
     this.#done = done;
     this.#subscribed = subscribed;
+    this.#ignored = ignored;
     this.#activity();
   }
 
@@ -103,11 +114,15 @@ class Stomp {
       const destination = header
         .split("\n")
         .find((line) => line.startsWith("destination:"));
-      if (destination === undefined || destination === expected) {
-        const scan = confirmed(frame.slice(split + 2));
-        if (scan) {
-          this.#done(scan);
-        }
+      const status = statusMessage(frame.slice(split + 2));
+      const scan =
+        destination === undefined || destination === expected
+          ? confirmed(status)
+          : undefined;
+      if (scan) {
+        this.#done(scan);
+      } else {
+        this.#ignored.add(Object.keys(status));
       }
     }
   }
@@ -169,13 +184,14 @@ export const readScan = async (
   socket: WebSocket,
   topic: string,
   signal: AbortSignal,
-  subscribed: () => void
+  subscribed: () => void,
+  ignored: IgnoredQrStatuses
 ): Promise<Scan | undefined> => {
   const done = Promise.withResolvers<Scan | undefined>();
   const stop = () => {
     done.resolve();
   };
-  const stomp = new Stomp(socket, topic, done.resolve, subscribed);
+  const stomp = new Stomp(socket, topic, done.resolve, subscribed, ignored);
   socket.addEventListener("message", (event) => {
     try {
       stomp.receive(string(event.data) ?? "");
