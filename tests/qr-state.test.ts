@@ -90,3 +90,84 @@ test.each(["text", "password"] as const)(
     }
   }
 );
+
+test.each(["expired", "refused"] as const)(
+  "a session ending as %s during the scan can be replaced",
+  async (ended) => {
+    const pending = Promise.withResolvers<undefined>();
+    const fake = await qrHarness({ artifactHold: pending.promise });
+    try {
+      const imported = await fake.signIn();
+      expect(imported.code).toBe(0);
+      const store = new SessionStore(fake.state);
+      const before = store.status();
+      const login = fake.qr();
+      try {
+        await waitFor(() =>
+          fake.calls.some(({ path }) => path === qrPaths.samlArtifact)
+        );
+        await store.change(() => ({
+          ended,
+          newGeneration: true,
+          replacement: null,
+          result: null,
+        }));
+        pending.resolve();
+        const result = await login;
+        expect(result.code).toBe(0);
+        expect(store.status().generation).toBe(before.generation + 2);
+        expect(store.status().ended).toBeNull();
+      } finally {
+        pending.resolve();
+        await login;
+      }
+    } finally {
+      await fake.clean();
+    }
+  }
+);
+
+test.each(["logout", "newer"] as const)(
+  "a %s still wins if a saved session also ends during the scan",
+  async (kind) => {
+    const pending = Promise.withResolvers<undefined>();
+    const fake = await qrHarness({ artifactHold: pending.promise });
+    try {
+      const first = await fake.signIn();
+      expect(first.code).toBe(0);
+      const store = new SessionStore(fake.state);
+      const login = fake.qr();
+      try {
+        await waitFor(() =>
+          fake.calls.some(({ path }) => path === qrPaths.samlArtifact)
+        );
+        if (kind === "newer") {
+          const second = await fake.signIn();
+          expect(second.code).toBe(0);
+        }
+        await store.change(() => ({
+          ended: "expired",
+          newGeneration: true,
+          replacement: null,
+          result: null,
+        }));
+        if (kind === "logout") {
+          const logout = await fake.cli(["auth", "logout"]);
+          expect(logout.code).toBe(0);
+        }
+        pending.resolve();
+        const result = await login;
+        expect(result.events.at(-1)).toMatchObject({
+          code: "SESSION_CHANGED",
+          step: "session",
+        });
+        expect(store.status().session).toBeNull();
+      } finally {
+        pending.resolve();
+        await login;
+      }
+    } finally {
+      await fake.clean();
+    }
+  }
+);

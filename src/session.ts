@@ -118,7 +118,11 @@ export class Sessions {
     signal: AbortSignal
   ) {
     return await this.#store.change((current) => {
-      if (current.generation !== generation) {
+      const endedWhileWaiting =
+        current.generation === generation + 1 &&
+        current.session === null &&
+        (current.ended === "expired" || current.ended === "refused");
+      if (current.generation !== generation && !endedWhileWaiting) {
         throw new CliError(
           "SESSION_CHANGED",
           "The saved session changed during QR sign-in.",
@@ -136,7 +140,12 @@ export class Sessions {
   async logout() {
     const confirmed = await this.#store.change(async ({ session }) => {
       if (!session) {
-        return { result: "already_signed_out" };
+        return {
+          ended: "logout",
+          newGeneration: true,
+          replacement: null,
+          result: "already_signed_out",
+        };
       }
       const ended = await serverLogout(
         this.#portal,

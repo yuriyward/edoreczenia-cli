@@ -11,9 +11,11 @@ export interface Cookie {
 
 const domainRoot = new URL(origins.dashboard).hostname;
 const required = ["KEYCLOAK_IDENTITY", "KEYCLOAK_SESSION", "AUTH_SESSION_ID"];
-const signInHosts = new Set(
-  Object.values(signInOrigins).map((origin) => new URL(origin).hostname)
-);
+const signInHosts = new Set([
+  ...Object.values(signInOrigins).map((origin) => new URL(origin).hostname),
+  "epuap.gov.pl",
+  "mobywatel.gov.pl",
+]);
 
 const portalDomain = (host: string): boolean =>
   host === domainRoot || host.endsWith(`.${domainRoot}`);
