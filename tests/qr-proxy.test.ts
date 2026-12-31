@@ -150,10 +150,11 @@ test("a proxy that denies WebSocket tunnels fails QR sign-in without a direct up
     const result = await output;
     expect(result.code).toBe(1);
     expect(result.events.at(-1)).toMatchObject({
-      code: "QR_PROXY_UNAVAILABLE",
+      code: "STATUS_CHANNEL_UNAVAILABLE",
       event: "failed",
     });
-    expect(proxy.calls.filter((call) => call === "CONNECT")).toHaveLength(2);
+    expect(proxy.calls.filter((call) => call === "CONNECT")).toHaveLength(5);
+    expect(result.events).toHaveLength(1);
     expect(fake.calls.some(({ path }) => path.endsWith("/websocket"))).toBe(
       false
     );

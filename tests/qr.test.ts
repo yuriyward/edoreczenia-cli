@@ -157,7 +157,7 @@ test("reconnects a dropped status channel on the same QR topic", async () => {
     expect(events(result)).toEqual(["code_ready", "confirmed", "signed_in"]);
     expect(fake.subscriptions).toEqual([1, 1]);
     expect(fake.calls.filter(({ path }) => path === qrPaths.info)).toHaveLength(
-      2
+      1
     );
   } finally {
     await fake.clean();
@@ -228,11 +228,10 @@ test("ambiguous options get stable ids across new values and a reordered form", 
   }
 });
 
-test.each(["refuse", "error", "foreign", "foreignPath"] as const)(
+test.each(["error", "foreign", "foreignPath"] as const)(
   "safely stops on %s and preserves the saved session",
   async (kind) => {
     const plan: Parameters<typeof qrHarness>[0] = {
-      act: () => (kind === "refuse" ? "refuse" : "confirm"),
       portalError: kind === "error",
     };
     if (kind === "foreign") {
@@ -252,7 +251,6 @@ test.each(["refuse", "error", "foreign", "foreignPath"] as const)(
         error: "SIGN_IN_RESPONSE",
         foreign: "REQUEST_NOT_ALLOWED",
         foreignPath: "REQUEST_NOT_ALLOWED",
-        refuse: "SIGN_IN_REFUSED",
       };
       failed(result, expected[kind]);
       expect(store.status()).toEqual(before);

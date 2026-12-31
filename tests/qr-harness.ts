@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { run } from "../src/cli.ts";
 import type { JsonObject } from "../src/protocol.ts";
+import type { QrInput } from "../src/qr-input.ts";
 import { fakeQr, qrOutput } from "./fake-qr.ts";
 import { controlClock } from "./qr-clock.ts";
 import { cookies } from "./sample.ts";
@@ -19,7 +20,8 @@ export const qrHarness = async (
 
   const cli = async (
     args: string[],
-    observer?: (event: JsonObject) => void
+    observer?: (event: JsonObject) => void,
+    input?: QrInput
   ) => {
     let stdout = "";
     let stderr = "";
@@ -27,6 +29,7 @@ export const qrHarness = async (
       ["--state-dir", state, ...args],
       fake.bases,
       {
+        input,
         stderr: (line) => {
           stderr += line;
         },
@@ -82,8 +85,16 @@ export const qrHarness = async (
     },
     cli,
     png,
-    qr: async (extra: string[] = [], observer?: (event: JsonObject) => void) =>
-      await cli(["--debug", "auth", "login", "--qr", png, ...extra], observer),
+    qr: async (
+      extra: string[] = [],
+      observer?: (event: JsonObject) => void,
+      input?: QrInput
+    ) =>
+      await cli(
+        ["--debug", "auth", "login", "--qr", png, ...extra],
+        observer,
+        input
+      ),
     signIn: async () =>
       await spawn(
         ["auth", "import", "--cookies", "-"],

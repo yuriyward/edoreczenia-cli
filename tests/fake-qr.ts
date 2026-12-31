@@ -12,29 +12,24 @@ import {
   problem,
   target,
   mobileCookie,
-  privatePage,
   sampleArtifact,
 } from "./qr-pages.ts";
 import type { ChoicePage } from "./qr-pages.ts";
+import { fakeQrStatus, tokenFor } from "./qr-socket.ts";
+import type { StatusPlan } from "./qr-socket.ts";
 import { sample } from "./sample.ts";
 
+export { tokenFor } from "./qr-socket.ts";
 export { mobileCookie, privatePage, sampleArtifact } from "./qr-pages.ts";
 export const pictureData =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAYoz4wAAAABJRU5ErkJggg==";
 
-export const topicFor = (number: number): string =>
-  `11111111-2222-4333-8444-${String(number).padStart(12, "a")}`;
-export const tokenFor = (number: number): string =>
-  Array.from({ length: 15 }, (_, index) =>
-    index === 7 ? topicFor(number) : `sample-qr-secret-${number}-${index}`
-  ).join(";");
-
-interface Plan {
-  act?: (
-    issue: number,
-    socket: number
-  ) => "confirm" | "drop" | "wait" | "refuse";
-  action?: string;
+interface Plan extends StatusPlan {
+  upgradeDenied?: boolean;
+  onRequest?: (
+    request: Request,
+    url: URL
+  ) => Response | null | undefined | Promise<Response | null | undefined>;
   artifactHold?: Promise<undefined>;
   choice?: ChoicePage;
   portalError?: boolean;
@@ -66,11 +61,10 @@ export const fakeQr = (plan: Plan = {}) => {
     cookie: string;
     origin: string | null;
   }[] = [];
-  const subscriptions: number[] = [];
   const choices: string[] = [];
   let authorize: URL | undefined;
   let issue = 0;
-  let waiting = 0;
+  const status = fakeQrStatus(plan);
 
   const epuapResponse = async (request: Request): Promise<Response> => {
     if (request.method === "GET") {
@@ -186,55 +180,6 @@ export const fakeQr = (plan: Plan = {}) => {
     }
   };
 
-  const socketMessage = (
-    ws: Bun.ServerWebSocket<null>,
-    message: string
-  ): void => {
-    const frames: unknown = JSON.parse(message);
-    const frame = Array.isArray(frames) ? String(frames[0]) : "";
-    if (
-      frame.startsWith("CONNECT\n") &&
-      frame.includes("accept-version:1.2,1.1,1.0") &&
-      frame.endsWith("\0")
-    ) {
-      ws.send(
-        `a${JSON.stringify(["CONNECTED\nversion:1.2\nheart-beat:10000,10000\n\n\0"])}`
-      );
-      return;
-    }
-    if (
-      !frame.startsWith("SUBSCRIBE\n") ||
-      !frame.includes(`destination:/topic/${topicFor(issue)}\n`) ||
-      !frame.endsWith("\0")
-    ) {
-      ws.close(1002);
-      return;
-    }
-    subscriptions.push(issue);
-    const outcome = plan.act?.(issue, subscriptions.length) ?? "confirm";
-    if (outcome === "wait") {
-      waiting += 1;
-      return;
-    }
-    if (outcome === "drop") {
-      ws.close();
-      return;
-    }
-    const body =
-      outcome === "refuse"
-        ? { detail: privatePage, status: "REJECTED" }
-        : {
-            action:
-              plan.action ??
-              `${signInOrigins.government}${qrPaths.samlArtifact}`,
-            samlart: sampleArtifact,
-          };
-    ws.send("h");
-    ws.send(
-      `a${JSON.stringify([`MESSAGE\nsubscription:sub-0\ndestination:/topic/${topicFor(issue)}\n\n${JSON.stringify(body)}\0`])}`
-    );
-  };
-
   const server = Bun.serve<null>({
     async fetch(request, http): Promise<Response | undefined> {
       const url = new URL(request.url);
@@ -252,6 +197,7 @@ export const fakeQr = (plan: Plan = {}) => {
         )
       ) {
         if (
+          plan.upgradeDenied !== true &&
           request.method === "GET" &&
           origin === signInOrigins.mobile &&
           cookie === `MOBILE=${mobileCookie}` &&
@@ -263,6 +209,7 @@ export const fakeQr = (plan: Plan = {}) => {
         return new Response(null, { status: 400 });
       }
       return (
+        (await plan.onRequest?.(request, url)) ??
         (await qrHop(request, url)) ??
         (await auth(request, url)) ??
         new Response(null, { status: 404 })
@@ -272,7 +219,7 @@ export const fakeQr = (plan: Plan = {}) => {
     port: 0,
     websocket: {
       message(ws, message) {
-        socketMessage(ws, message.toString());
+        status.socketMessage(ws, message.toString(), issue);
       },
       open(ws) {
         ws.send("o");
@@ -291,10 +238,11 @@ export const fakeQr = (plan: Plan = {}) => {
     bases,
     calls,
     choices,
+    confirm: status.confirm,
     server,
     setup,
-    subscriptions,
-    waiting: () => waiting,
+    subscriptions: status.subscriptions,
+    waiting: status.waiting,
   };
 };
 
