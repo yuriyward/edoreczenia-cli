@@ -18,3 +18,4 @@ Feature `status` is derived: `active` while an open work order claims it, `shipp
 | `ADR-0001` | decision | accepted | [Opening a letter and sending need an explicit flag](system/decisions/ADR-0001-opening-a-letter-and-sending-need-an-explicit-flag-b68d6cb1-a00c-42d9-905e-4545f321b2a2.md) |
 | `ADR-0002` | decision | accepted | [Product scope and boundaries](system/decisions/ADR-0002-product-scope-and-boundaries-418d006b-9da5-4f7e-8d0b-6fd2d17ea9ac.md) |
 | `ADR-0003` | decision | accepted | [Keep a resumable local copy of one mailbox](system/decisions/ADR-0003-keep-a-resumable-local-copy-of-one-mailbox-0b78589a-e13f-4f5f-bb44-af1539eff20a.md) |
+| `ADR-0004` | decision | accepted | [Scope QR sign-in to the government chain](system/decisions/ADR-0004-scope-qr-sign-in-to-the-government-chain.md) |

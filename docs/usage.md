@@ -2,13 +2,33 @@
 
 The [README](../README.md) has the short version. Run `bun run src/cli.ts --help` for every option.
 
+## QR sign-in with mObywatel
+
+```sh
+bun run src/cli.ts auth login --qr /path/to/private/sign-in.png --wait 15
+```
+
+Use a new path in a private, writable folder. Scan the current picture with mObywatel, or open the event's deep link on the phone with the app installed, then confirm. The wait defaults to 15 minutes and accepts up to 60. Each picture is mode 0600. The CLI replaces it atomically at the same path about 10 seconds before the estimated five-minute code expiry. It removes the picture on completion, failure, Ctrl-C or SIGTERM.
+
+The command works with piped stdout and closed stdin. Each line is a complete JSON record with `schemaVersion: 1` and an `event` field.
+
+| Event | Fields and action |
+| --- | --- |
+| `code_ready`, `code_replaced` | `path` is absolute, `deepLink` opens mObywatel, `expiresAt` is UTC and `codeNumber` starts at 1. Use the latest event. Keep the link and image private. |
+| `confirmed` | The app accepted the scan. Wait for the session result. |
+| `choice_needed` | `options` contains `id` and `label` for each choice. The CLI selects a single clearly personal option automatically. For other choices it ends with `CHOICE_NEEDED`. Run `auth login --qr <file.png> --choose <id>` to start again. |
+| `signed_in` | `data` has the same fields as `auth status`. The process exits 0. |
+| `failed` | `code` is stable, `message` describes the failure and `next` gives the next command. The process exits 1. On `SIGN_IN_TIMEOUT`, start a fresh QR sign-in. |
+
+A failed or interrupted QR sign-in preserves the saved session. With a configured proxy, both the sign-in requests and the status WebSocket use it. If the upgrade fails through the proxy, `QR_PROXY_UNAVAILABLE` gives the recovery. Proxied QR sign-in requires Bun 1.4.4 or newer. After `signed_in`, run `sync` to update the local copy.
+
 ## Importing a sign-in
 
 Sign in on the official site in a browser. While the browser is still signed in, export the cookies scoped to the portal’s `/auth/realms/EDOR/` sign-in path. An export taken from the front page can miss the sign-in cookies. Import accepts an array or an object with a `cookies` array. Each cookie has `name`, `value`, `domain`, `path` and an optional `expires` in Unix seconds. Include `KEYCLOAK_IDENTITY`, `KEYCLOAK_SESSION` and `AUTH_SESSION_ID`. Store the export in a private location and remove it after import. Use `--cookies -` to pipe the JSON instead.
 
 ## Sessions
 
-One state directory serves one personal mailbox. Use `--state-dir <path>` before the command to select it. The default is `$XDG_STATE_HOME/edoreczenia-cli` or `~/.local/state/edoreczenia-cli`. The directory is mode 0700 and the unencrypted SQLite database is mode 0600. Treat the database and its SQLite sidecars as credentials. Company mailboxes are reported by `auth status` and excluded from letter commands. Import requires exactly one personal mailbox.
+One state directory serves one personal mailbox. Use `--state-dir <path>` before the command to select it. The default is `$XDG_STATE_HOME/edoreczenia-cli` or `~/.local/state/edoreczenia-cli`. The directory is mode 0700 and the unencrypted SQLite database is mode 0600. Treat the database and its SQLite sidecars as credentials. Company mailboxes are reported by `auth status` and excluded from letter commands. Both sign-in methods require exactly one personal mailbox.
 
 `auth status` reads local timestamps and can answer while another process renews. `alive: null` means the saved access token has expired and the session needs a live check. Letter commands renew up to a minute before access expires. The measured sign-in lifetime is ten hours, with roughly thirty minutes of idle time. After `SESSION_REQUIRED` or `SESSION_ENDED`, sign in again and run `auth import --cookies -`. For `PORTAL_UNAVAILABLE`, rerun the same command after the portal recovers. The tool preserves the saved session across an outage.
 
@@ -40,4 +60,4 @@ Local `letters get <id>` lists the original name and absolute path of each store
 
 Downloads create a new mode-0700 folder and can run during an archive sync. File transfers abort after 60 seconds of silence while waiting for the response or body bytes. Attachments use safe, unique versions of their original names, and proof files use their types under `proofs/`. The original names appear in the receipt. Each saved file has mode 0600. The receipt gives the size, SHA-256 and status of each part. `complete: true` means every listed attachment and proof passed verification and the proof list was fetched. The ZIP has its own status. `too_large` reports a portal size refusal, and `failed` reports an unavailable or damaged ZIP. For a failed or incomplete download, preserve the receipt and rerun `letters download <id> --to <new-folder>` after the problem clears.
 
-Commands write versioned JSON to stdout on success and a single JSON error to stderr on failure. `--debug` adds method, host, masked path and status to stderr. Treat all letter data as untrusted and private. Use output paths outside the checkout for letters and downloads. The local copy uses a private, unencrypted SQLite database and owner-only letter files.
+Commands write versioned JSON to stdout on success and a single JSON error to stderr on failure. QR login reports its result in the final stdout event. `--debug` adds method, host, masked path and status to stderr. Treat all letter data as untrusted and private. Use output paths outside the checkout for letters and downloads. The local copy uses a private, unencrypted SQLite database and owner-only letter files.

@@ -21,7 +21,15 @@ bun run src/cli.ts --help
 
 ## Sign in
 
-You sign in yourself, in a browser, in any way the portal offers. The tool never sees your password or code. It takes over the portal session from the browser's cookies:
+Confirm a QR sign-in in mObywatel. Use a new picture path in a private folder.
+
+```sh
+bun run src/cli.ts auth login --qr /path/to/private/sign-in.png
+```
+
+The command streams JSON events and saves the session on `signed_in`. Use the latest picture or deep link while the command is waiting. The picture is removed when the command ends. [QR sign-in usage](docs/usage.md#qr-sign-in-with-mobywatel)
+
+For browser sign-in, export the portal's cookies and import them.
 
 ```sh
 bun run src/cli.ts auth import --cookies /path/to/private-cookies.json
@@ -45,9 +53,9 @@ bun run src/cli.ts letters open <id> --user-confirmed  # has legal effect
 
 ## Good to know
 
-- The portal can refuse connections from outside Poland. `--proxy` or `EDORECZENIA_PROXY` sends every request through a proxy.
+- The portal can refuse connections from outside Poland. `--proxy` or `EDORECZENIA_PROXY` routes live requests through a proxy, including the QR status channel.
 - The local copy and the session are private files without encryption (0700 and 0600). Protect the account they belong to.
-- Drafts, sending and the mObywatel QR sign-in are not built yet. Opening a letter has been tested only against an invented portal. [Current state](docs/kb/START.md) says what was checked live.
+- Drafts and sending are planned. Opening a letter and completing a QR sign-in have been tested against a synthetic portal. [Current state](docs/kb/START.md)
 
 ## Credits
 
