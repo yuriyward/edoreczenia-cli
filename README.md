@@ -21,7 +21,9 @@ bun run src/cli.ts --help
 
 ## Sign in
 
-Confirm a QR sign-in in mObywatel. Use a new picture path in a private folder.
+You sign in yourself. The tool never sees your password or code.
+
+With the mObywatel app, scan a QR code and confirm. Use a new picture path in a private folder.
 
 ```sh
 bun run src/cli.ts auth login --qr /path/to/private/sign-in.png
@@ -29,7 +31,7 @@ bun run src/cli.ts auth login --qr /path/to/private/sign-in.png
 
 The command streams JSON events and saves the session on `signed_in`. Use the latest picture or deep link while the command is waiting. Add `--choose -` to answer an account choice over stdin in the same run. The picture is removed when the command ends. [QR sign-in usage](docs/usage.md#qr-sign-in-with-mobywatel)
 
-For browser sign-in, export the portal's cookies and import them.
+With any other method the portal offers, sign in with a browser, then export the portal's cookies and import them.
 
 ```sh
 bun run src/cli.ts auth import --cookies /path/to/private-cookies.json
