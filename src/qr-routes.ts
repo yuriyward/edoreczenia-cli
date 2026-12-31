@@ -1,5 +1,6 @@
-import { CliError, qrCommand } from "./errors.ts";
 import { allOrigins, identifier, oidcPath, realmPath } from "./protocol.ts";
+import { fieldNames } from "./qr-diagnostics.ts";
+import type { QrStep } from "./qr-diagnostics.ts";
 
 export const qrPaths = {
   authorize: `${oidcPath}/auth`,
@@ -7,6 +8,7 @@ export const qrPaths = {
   callback: `${realmPath}/broker/mlpz/endpoint`,
   context: "/mlpz/context",
   entries: "/web/api/login-entries",
+  epuapLogin: "/mlpz/login",
   governmentLogin: "/login/login",
   info: "/statuswebsocket/info",
   mobileLogin: "/sso",
@@ -16,43 +18,18 @@ export const qrPaths = {
   samlRequest: "/login/SingleSignOnService",
 };
 
-export const qrError = (
-  code: string,
-  message: string,
-  next = qrCommand
-): CliError => new CliError(code, message, next);
-
-export const qrDenied = (): never => {
-  throw qrError(
-    "REQUEST_NOT_ALLOWED",
-    "The QR sign-in route refused a request."
-  );
-};
-
-export const qrInvalid = (): CliError =>
-  qrError(
-    "SIGN_IN_RESPONSE",
-    "The portal returned an unsupported sign-in response."
-  );
-
 export interface QrRequest {
   url: URL;
   referer?: URL;
   fields?: URLSearchParams;
-  choice?: string;
 }
 
 const only = (params: URLSearchParams, ...names: string[]): boolean =>
   [...params.keys()].every(
     (key) => names.includes(key) && params.getAll(key).length === 1
   );
-
 const exact = (params: URLSearchParams, ...names: string[]): boolean =>
   params.size === names.length && only(params, ...names);
-
-const samlReply = (fields: URLSearchParams): boolean =>
-  (fields.has("SAMLResponse") && only(fields, "SAMLResponse", "RelayState")) ||
-  (fields.has("SAMLart") && only(fields, "SAMLart", "RelayState"));
 
 const authorize = (query: URLSearchParams): boolean =>
   query.get("client_id") === "edor-dashboard" &&
@@ -70,116 +47,128 @@ const authorize = (query: URLSearchParams): boolean =>
     "state"
   );
 
-const dashboard = ({ url, fields }: QrRequest): string | undefined => {
-  const { pathname, searchParams } = url;
-  switch (pathname) {
-    case qrPaths.authorize: {
-      return !fields && authorize(searchParams) ? pathname : undefined;
-    }
-    case qrPaths.broker: {
-      return !fields &&
-        only(searchParams, "session_code", "client_id", "tab_id", "client_data")
-        ? pathname
-        : undefined;
-    }
-    case qrPaths.callback: {
-      return (
-        fields ? !url.search && samlReply(fields) : samlReply(searchParams)
-      )
-        ? pathname
-        : undefined;
-    }
-    default: {
-      return undefined;
-    }
+const dashboard = ({ url, fields }: QrRequest): boolean => {
+  if (fields) {
+    return false;
   }
+  if (url.pathname === qrPaths.authorize) {
+    return authorize(url.searchParams);
+  }
+  return (
+    url.pathname === qrPaths.broker &&
+    only(url.searchParams, "session_code", "client_id", "tab_id", "client_data")
+  );
 };
 
-const epuap = ({ url, fields, choice }: QrRequest): string | undefined => {
-  if (
-    url.pathname === "/mlpz/login" &&
-    !fields &&
-    only(url.searchParams, "ORIGIN")
-  ) {
-    return url.pathname;
-  }
-  if (url.pathname !== qrPaths.context || !only(url.searchParams, "ORIGIN")) {
-    return undefined;
-  }
-  if (
-    !fields ||
-    samlReply(fields) ||
-    (choice !== undefined && fields.has(choice))
-  ) {
-    return url.pathname;
-  }
-  return undefined;
-};
+const epuap = ({ url, fields }: QrRequest): boolean =>
+  fields === undefined &&
+  [qrPaths.epuapLogin, qrPaths.context].includes(url.pathname) &&
+  only(url.searchParams, "ORIGIN");
 
-const government = ({ url, fields }: QrRequest): string | undefined => {
-  const { pathname, searchParams } = url;
-  if (pathname === qrPaths.governmentLogin) {
-    return !fields && only(searchParams, "ssot") ? pathname : undefined;
+const providerPath =
+  /^\/web\/api\/identity-providers\/(?<provider>[^/]+)\/authenticate$/u;
+
+const government = ({ url, fields }: QrRequest): boolean => {
+  if (url.pathname === qrPaths.governmentLogin) {
+    return !fields && only(url.searchParams, "ssot");
   }
   if (url.search) {
-    return undefined;
+    return false;
   }
-  switch (pathname) {
-    case qrPaths.entries: {
-      return fields ? undefined : pathname;
-    }
-    case qrPaths.samlRequest: {
-      return fields && exact(fields, "SAMLRequest") ? pathname : undefined;
-    }
-    case qrPaths.samlArtifact: {
-      return fields && exact(fields, "SAMLart") ? pathname : undefined;
-    }
-    default: {
-      const match =
-        /^\/web\/api\/identity-providers\/(?<provider>[^/]+)\/authenticate$/u.exec(
-          pathname
-        );
-      return identifier(match?.groups?.provider) && fields?.size === 0
-        ? `${qrPaths.provider}<id>/authenticate`
-        : undefined;
-    }
+  if (url.pathname === qrPaths.entries) {
+    return fields === undefined;
   }
+  if (url.pathname === qrPaths.samlRequest) {
+    return fields?.getAll("SAMLRequest").length === 1;
+  }
+  return (
+    identifier(providerPath.exec(url.pathname)?.groups?.provider) &&
+    fields?.size === 0
+  );
 };
 
-const mobile = ({ url, fields }: QrRequest): string | undefined => {
+const mobile = ({ url, fields }: QrRequest): boolean => {
   const { pathname, searchParams } = url;
   if (pathname === qrPaths.info) {
-    return !fields &&
+    return (
+      !fields &&
       exact(searchParams, "t") &&
       /^\d+$/u.test(searchParams.get("t") ?? "")
-      ? pathname
-      : undefined;
+    );
   }
   if (url.search) {
-    return undefined;
+    return false;
   }
   if (pathname === qrPaths.mobileLogin) {
-    return fields &&
-      exact(fields, "postLocationUrl", "redirectLocationUrl", "SAMLRequest")
-      ? pathname
-      : undefined;
+    return fields !== undefined;
   }
-  return !fields && ["/", qrPaths.picture].includes(pathname)
-    ? pathname
-    : undefined;
+  return !fields && ["/", qrPaths.picture].includes(pathname);
 };
 
-export const qrRoute = (request: QrRequest) => {
-  const { url } = request;
-  if (url.username || url.password || url.hash) {
-    return qrDenied();
+const postScanPaths = {
+  dashboard: [`${realmPath}/broker/`, `${realmPath}/login-actions/`],
+  epuap: ["/mlpz/"],
+  government: ["/login/"],
+  mobile: [],
+};
+
+const canonicalPath = (pathname: string): string => {
+  if (pathname === "/" || Object.values(qrPaths).includes(pathname)) {
+    return pathname;
   }
-  const routes = { dashboard, epuap, government, mobile };
+  if (providerPath.test(pathname)) {
+    return `${qrPaths.provider}<id>/authenticate`;
+  }
+  const prefix = Object.values(postScanPaths)
+    .flat()
+    .find((item) => pathname.startsWith(item));
+  return prefix === undefined ? "/<path>" : `${prefix}<path>`;
+};
+
+export const qrRequestName = (
+  { url, fields }: QrRequest,
+  status?: number
+): string => {
+  const allowed = Object.values(allOrigins).some(
+    (origin) => new URL(origin).hostname === url.hostname
+  );
+  const target = allowed
+    ? `${url.hostname} ${canonicalPath(url.pathname)}`
+    : "<unlisted-host> /<path>";
+  const http = status === undefined ? "" : ` HTTP ${status}`;
+  const form =
+    fields === undefined ? "" : ` fields [${fieldNames(fields.keys())}]`;
+  return `${fields ? "POST" : "GET"} ${target}${http}${form}`;
+};
+
+const checks = { dashboard, epuap, government, mobile };
+
+export const qrRoute = (request: QrRequest, step: QrStep) => {
+  const { url, fields } = request;
+  if (url.username || url.password || url.hash) {
+    return null;
+  }
   for (const host of ["dashboard", "epuap", "government", "mobile"] as const) {
     if (url.origin === allOrigins[host]) {
-      const path = routes[host](request) ?? qrDenied();
-      return { host, path };
+      let allowed = false;
+      if (step === "return") {
+        allowed = postScanPaths[host].some((prefix) =>
+          url.pathname.startsWith(prefix)
+        );
+      } else if (step === "confirmation") {
+        allowed =
+          host === "government" &&
+          url.pathname.startsWith("/login/") &&
+          fields !== undefined &&
+          exact(fields, "SAMLart");
+      } else {
+        allowed = checks[host](request);
+      }
+      if (allowed) {
+        return { host, path: canonicalPath(url.pathname) };
+      }
+      return null;
     }
   }
-  return qrDenied();
+  return null;
 };

@@ -1,4 +1,4 @@
-import { redirect, sameTarget } from "./identity.ts";
+import { sameTarget } from "./identity.ts";
 import {
   identifier,
   json,
@@ -6,11 +6,16 @@ import {
   record,
   signInOrigins,
 } from "./protocol.ts";
-import { chooseOption } from "./qr-choice.ts";
-import type { Choice } from "./qr-choice.ts";
-import { readForm } from "./qr-forms.ts";
-import type { QrForm } from "./qr-forms.ts";
-import { qrDenied, qrInvalid, qrPaths } from "./qr-routes.ts";
+import { qrInvalid } from "./qr-diagnostics.ts";
+import type { QrStep } from "./qr-diagnostics.ts";
+import {
+  automaticForm,
+  formDetails,
+  readFormPage,
+  submitRequest,
+} from "./qr-forms.ts";
+import type { FormPage } from "./qr-forms.ts";
+import { qrPaths, qrRequestName, qrRoute } from "./qr-routes.ts";
 import type { QrRequest } from "./qr-routes.ts";
 import type { QrTransport } from "./qr-transport.ts";
 
@@ -21,89 +26,99 @@ const governmentPage = new URL(
 const mobilePage = new URL("/", signInOrigins.mobile);
 const samlRequest = new URL(qrPaths.samlRequest, signInOrigins.government);
 const epuapContext = new URL(qrPaths.context, signInOrigins.epuap);
-const dashboardCallback = new URL(qrPaths.callback, origins.dashboard);
+const mobileSso = new URL(qrPaths.mobileLogin, mobilePage);
 
-const landing = async (response: Response): Promise<void> => {
+const landing = async (
+  response: Response,
+  request: QrRequest,
+  step: QrStep
+): Promise<void> => {
   await response.body?.cancel();
   if (response.status !== 200) {
-    throw qrInvalid();
+    throw qrInvalid(
+      `Expected an HTTP 200 landing page: ${qrRequestName(request, response.status)}`,
+      step
+    );
   }
 };
 
-const redirection = async (
+export const redirection = async (
+  qr: QrTransport,
   response: Response,
-  request: QrRequest
+  request: QrRequest,
+  step: QrStep
 ): Promise<QrRequest | undefined> => {
-  const target = redirect(response, request.url);
-  if (!target) {
+  const { status } = response;
+  if (![301, 302, 303, 307, 308].includes(status)) {
     return undefined;
   }
+  const location = response.headers.get("location");
+  const url = location === null ? null : URL.parse(location, request.url);
   await response.body?.cancel();
-  if (request.fields && [307, 308].includes(response.status)) {
-    return qrDenied();
+  if (!url) {
+    throw qrInvalid(
+      `Redirect missing a valid Location: ${qrRequestName(request, status)}`,
+      step
+    );
   }
-  return { referer: request.url, url: target };
+  if (request.fields && [307, 308].includes(status)) {
+    const next = { ...request, url };
+    if (step === "entry" || step === "provider") {
+      return qr.refuse(
+        step,
+        "Pre-scan redirect attempted to repeat a form POST",
+        next,
+        status
+      );
+    }
+    return next;
+  }
+  return { referer: request.url, url };
 };
 
-const startForm = (form: QrForm, from: URL): QrRequest => {
-  if (
-    !sameTarget(from, epuapContext) ||
-    !sameTarget(form.action, samlRequest) ||
-    form.visible.length !== 0
-  ) {
-    return qrDenied();
+export const automatic = (
+  qr: QrTransport,
+  page: FormPage,
+  step: QrStep,
+  expected?: URL
+): QrRequest => {
+  const candidates = page.forms
+    .filter(automaticForm)
+    .flatMap((form) => submitRequest(form, page.request.url) ?? []);
+  const allowed = candidates.filter(
+    (request) =>
+      (!expected || sameTarget(request.url, expected)) &&
+      qrRoute(request, step) !== null
+  );
+  if (allowed.length === 1) {
+    return allowed[0];
   }
-  return { fields: form.hidden, referer: from, url: form.action };
-};
-
-interface ReturnChoice {
-  id?: string;
-  ask: (options: Choice[]) => Promise<void>;
-}
-
-const returnForm = async (
-  form: QrForm,
-  from: URL,
-  choice: ReturnChoice
-): Promise<QrRequest> => {
-  if (
-    from.origin === signInOrigins.government
-      ? !sameTarget(form.action, epuapContext)
-      : !sameTarget(from, epuapContext) ||
-        !(
-          sameTarget(form.action, dashboardCallback) ||
-          sameTarget(form.action, epuapContext)
-        )
-  ) {
-    return qrDenied();
+  const details = formDetails(page);
+  if (allowed.length === 0 && candidates.length === 1) {
+    return qr.refuse(
+      step,
+      `Automatic form target or fields outside the allowlist; ${details}`,
+      candidates[0],
+      page.status
+    );
   }
-  if (form.visible.length === 0) {
-    return { fields: form.hidden, referer: from, url: form.action };
+  if (allowed.length !== 0 || step === "return" || page.forms.length === 0) {
+    throw qrInvalid(`Expected one allowed automatic form: ${details}`, step);
   }
-  if (
-    !sameTarget(from, epuapContext) ||
-    !sameTarget(form.action, epuapContext)
-  ) {
-    return qrDenied();
-  }
-  return {
-    ...(await chooseOption(form, choice.id, choice.ask)),
-    referer: from,
-    url: form.action,
-  };
+  return qr.refuse(
+    step,
+    `No allowed form without interactive inputs; ${details}`,
+    page.request,
+    page.status
+  );
 };
 
 const entryPages = [
   new URL(qrPaths.broker, origins.dashboard),
-  new URL("/mlpz/login", signInOrigins.epuap),
+  new URL(qrPaths.epuapLogin, signInOrigins.epuap),
   epuapContext,
   governmentPage,
 ];
-
-const returnGet = (url: URL): boolean =>
-  [epuapContext, dashboardCallback, governmentPage].some((target) =>
-    sameTarget(url, target)
-  );
 
 // oxlint-disable no-await-in-loop -- A redirect or a form supplies the next sign-in request.
 export const startGovernment = async (
@@ -113,52 +128,40 @@ export const startGovernment = async (
 ): Promise<void> => {
   let request: QrRequest = { url: authorize };
   for (let hop = 0; hop < 12; hop += 1) {
-    const response = await qr.send(request, signal);
-    const next = await redirection(response, request);
+    const response = await qr.send(request, "entry", signal);
+    const next = await redirection(qr, response, request, "entry");
     if (next) {
       if (!entryPages.some((page) => sameTarget(next.url, page))) {
-        return qrDenied();
+        return qr.refuse(
+          "entry",
+          "Unexpected pre-scan redirect",
+          next,
+          response.status
+        );
       }
       request = next;
     } else if (sameTarget(request.url, governmentPage)) {
-      await landing(response);
+      await landing(response, request, "entry");
       return;
     } else {
-      request = startForm(await readForm(response, request.url), request.url);
+      const page = await readFormPage(response, request, "entry");
+      if (!sameTarget(request.url, epuapContext)) {
+        return qr.refuse(
+          "entry",
+          "Unexpected pre-scan form source",
+          request,
+          response.status
+        );
+      }
+      request = automatic(qr, page, "entry", samlRequest);
     }
   }
-  throw qrInvalid();
+  throw qrInvalid(
+    `Pre-scan redirect limit reached: ${qrRequestName(request)}`,
+    "entry"
+  );
 };
 
-export const resumeGovernment = async (
-  qr: QrTransport,
-  request: QrRequest,
-  target: URL,
-  choice: ReturnChoice,
-  signal: AbortSignal
-): Promise<URL> => {
-  let next = request;
-  for (let hop = 0; hop < 12; hop += 1) {
-    const response = await qr.send(next, signal);
-    const redirectTo = await redirection(response, next);
-    if (redirectTo) {
-      if (sameTarget(redirectTo.url, target)) {
-        return redirectTo.url;
-      }
-      if (!returnGet(redirectTo.url)) {
-        return qrDenied();
-      }
-      next = redirectTo;
-    } else {
-      next = await returnForm(
-        await readForm(response, next.url),
-        next.url,
-        choice
-      );
-    }
-  }
-  throw qrInvalid();
-};
 // oxlint-enable no-await-in-loop
 
 const mobileProvider = async (
@@ -169,10 +172,11 @@ const mobileProvider = async (
     referer: governmentPage,
     url: new URL(qrPaths.entries, signInOrigins.government),
   };
-  const response = await qr.send(request, signal);
+  const response = await qr.send(request, "entries", signal);
   const entries = record(await json(response)).mainEntries;
+  const details = qrRequestName(request, response.status);
   if (response.status !== 200 || !Array.isArray(entries)) {
-    throw qrInvalid();
+    throw qrInvalid(`Expected a login entries array: ${details}`, "entries");
   }
   const enabled = entries
     .map(record)
@@ -182,7 +186,10 @@ const mobileProvider = async (
     );
   const id = enabled[0]?.identityProviderId;
   if (enabled.length !== 1 || !identifier(id)) {
-    throw qrInvalid();
+    throw qrInvalid(
+      `Expected one enabled mObywatel provider: ${details}`,
+      "entries"
+    );
   }
   return id;
 };
@@ -196,24 +203,37 @@ export const startMobile = async (
     `${qrPaths.provider}${id}/authenticate`,
     signInOrigins.government
   );
-  const provider = await qr.send(
-    { fields: new URLSearchParams(), referer: governmentPage, url },
-    signal
+  const providerRequest = {
+    fields: new URLSearchParams(),
+    referer: governmentPage,
+    url,
+  };
+  const provider = await qr.send(providerRequest, "provider", signal);
+  const request = automatic(
+    qr,
+    await readFormPage(provider, providerRequest, "provider"),
+    "provider",
+    mobileSso
   );
-  const form = await readForm(provider, url);
-  if (
-    form.visible.length !== 0 ||
-    !sameTarget(form.action, new URL(qrPaths.mobileLogin, mobilePage))
-  ) {
-    return qrDenied();
+  const response = await qr.send(request, "provider", signal);
+  const destination = await redirection(qr, response, request, "provider");
+  if (!destination) {
+    throw qrInvalid(
+      `Expected a redirect to the mObywatel landing page: ${qrRequestName(request, response.status)}`,
+      "provider"
+    );
   }
-  const request = { fields: form.hidden, referer: url, url: form.action };
-  const destination = await redirection(
-    await qr.send(request, signal),
-    request
+  if (!sameTarget(destination.url, mobilePage)) {
+    return qr.refuse(
+      "provider",
+      "Unexpected mObywatel landing target",
+      destination,
+      response.status
+    );
+  }
+  await landing(
+    await qr.send(destination, "provider", signal),
+    destination,
+    "provider"
   );
-  if (!destination || !sameTarget(destination.url, mobilePage)) {
-    throw qrInvalid();
-  }
-  await landing(await qr.send(destination, signal));
 };

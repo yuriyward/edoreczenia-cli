@@ -25,6 +25,7 @@ import type { BaseUrls } from "./protocol.ts";
 import { configuredProxy, proxyUrl } from "./proxy-option.ts";
 import { qrClock } from "./qr-clock.ts";
 import type { QrClock } from "./qr-clock.ts";
+import type { QrInput } from "./qr-input.ts";
 import { SessionStore } from "./session-store.ts";
 import { Sessions, stateFailure } from "./session.ts";
 import { sync } from "./sync.ts";
@@ -53,6 +54,7 @@ const invocationError = (error: CommanderError): CliError => {
 };
 
 interface Output {
+  input?: QrInput;
   stdout: (data: string) => void;
   stderr: (data: string) => void;
   flush?: (data: string) => Promise<void>;
@@ -189,7 +191,8 @@ Examples
         output.stdout(line);
       }
     },
-    clock
+    clock,
+    output.input
   );
 
   program

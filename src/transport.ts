@@ -20,6 +20,7 @@ import {
   realmPath,
 } from "./protocol.ts";
 import type { BaseUrls, Client, Origin } from "./protocol.ts";
+import type { QrClock } from "./qr-clock.ts";
 import { QrTransport } from "./qr-transport.ts";
 
 const userAgent =
@@ -33,6 +34,8 @@ type Debug = (message: string) => void;
 
 interface TransportTiming {
   fileIdleMs?: number;
+  authDeadline?: (signal: AbortSignal) => AbortSignal;
+  authTrace?: Debug;
 }
 
 const cookieRoute = (url: URL): string => {
@@ -84,6 +87,8 @@ export class Portal {
   readonly #debug?: Debug;
   readonly #proxy?: URL;
   readonly #fileIdleMs: number;
+  readonly #authDeadline: (signal: AbortSignal) => AbortSignal;
+  readonly #authTrace?: Debug;
 
   constructor(
     bases: BaseUrls = origins,
@@ -95,6 +100,8 @@ export class Portal {
     this.#debug = debug;
     this.#proxy = proxy;
     this.#fileIdleMs = timing.fileIdleMs ?? 60_000;
+    this.#authDeadline = timing.authDeadline ?? authRequestTimeout;
+    this.#authTrace = timing.authTrace;
   }
 
   async #send(
@@ -129,25 +136,38 @@ export class Portal {
         signal,
       });
     } catch (error) {
-      this.#debug?.(`${method} ${url.host} ${path} unavailable`);
+      const note = `${method} ${url.host} ${path} unavailable`;
+      this.#debug?.(note);
+      this.#authTrace?.(note);
       if (opening && refusedBeforeDispatch(error, this.#proxy !== undefined)) {
         throw openingNotSent();
       }
       throw unavailable(recovery, true);
     }
-    this.#debug?.(`${method} ${url.host} ${path} ${response.status}`);
+    const target = `${method} ${url.host} ${path}`;
+    this.#debug?.(`${target} ${response.status}`);
+    this.#authTrace?.(`${target} HTTP ${response.status}`);
     return response;
   }
 
-  qr(cookies: Cookie[]): QrTransport {
+  qr(cookies: Cookie[], clock: QrClock): QrTransport {
     return new QrTransport(
       async (url, host, path, init, signal) =>
         await this.#send(url, path, init, signal, qrCommand, false, host),
       this.#bases.mobile ?? allOrigins.mobile,
       cookies,
+      clock,
       this.#proxy,
       this.#debug
     );
+  }
+
+  forQrCompletion(clock: QrClock, authTrace: Debug): Portal {
+    return new Portal(this.#bases, this.#debug, this.#proxy, {
+      authDeadline: (signal) =>
+        AbortSignal.any([signal, clock.deadline(clock.now() + 30_000)]),
+      authTrace,
+    });
   }
 
   async cookieHop(
@@ -173,7 +193,7 @@ export class Portal {
         headers: { Accept: "text/html,*/*", ...(cookie && { Cookie: cookie }) },
         method: "GET",
       },
-      authRequestTimeout(signal)
+      this.#authDeadline(signal)
     );
     updateCookies(cookies, url, response.headers.getSetCookie());
     return response;
@@ -190,7 +210,7 @@ export class Portal {
       url,
       path,
       { body, headers: { Accept: "application/json" }, method: "POST" },
-      authRequestTimeout(signal)
+      this.#authDeadline(signal)
     );
   }
 
@@ -212,7 +232,7 @@ export class Portal {
         },
         method: "POST",
       },
-      authRequestTimeout(signal),
+      this.#authDeadline(signal),
       importCommand
     );
   }

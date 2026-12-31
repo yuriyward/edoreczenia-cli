@@ -2,10 +2,12 @@ import { randomBytes, randomInt } from "node:crypto";
 
 import { cookieHeader, updateCookies } from "./cookies.ts";
 import type { Cookie } from "./cookies.ts";
-import { importCommand } from "./errors.ts";
 import { signInOrigins } from "./protocol.ts";
 import type { Origin } from "./protocol.ts";
-import { qrError, qrPaths, qrRoute } from "./qr-routes.ts";
+import type { QrClock } from "./qr-clock.ts";
+import { qrError } from "./qr-diagnostics.ts";
+import type { QrStep } from "./qr-diagnostics.ts";
+import { qrPaths, qrRequestName, qrRoute } from "./qr-routes.ts";
 import type { QrRequest } from "./qr-routes.ts";
 
 export type QrSend = (
@@ -60,32 +62,63 @@ export class QrTransport {
   readonly #mobileBase: string;
   readonly #proxy?: URL;
   readonly #cookies: Cookie[];
+  readonly #clock: QrClock;
   readonly #debug?: (message: string) => void;
 
   constructor(
     send: QrSend,
     mobileBase: string,
     cookies: Cookie[],
+    clock: QrClock,
     proxy?: URL,
     debug?: (message: string) => void
   ) {
     if (proxy && !Bun.semver.satisfies(Bun.version, ">=1.4.4")) {
       throw qrError(
         "QR_PROXY_UNSUPPORTED",
-        "This Bun version cannot route the QR status WebSocket through the configured proxy. Upgrade to Bun 1.4.4 or later and rerun QR sign-in, or import browser cookies.",
-        importCommand
+        "Upgrade to Bun 1.4.4 or newer for proxied QR sign-in.",
+        "The Bun version cannot route the status WebSocket through the configured proxy.",
+        "channel"
       );
     }
     this.#send = send;
     this.#mobileBase = mobileBase;
     this.#cookies = cookies;
     this.#proxy = proxy;
+    this.#clock = clock;
     this.#debug = debug;
   }
 
-  async send(request: QrRequest, signal: AbortSignal): Promise<Response> {
+  refuse(
+    step: QrStep,
+    check: string,
+    request?: QrRequest,
+    status?: number
+  ): never {
+    const target = request ? qrRequestName(request, status) : "invalid target";
+    this.#debug?.(`${target} refused (${check})`);
+    throw qrError(
+      "REQUEST_NOT_ALLOWED",
+      "The QR sign-in route refused a request.",
+      `${check}: ${target}`,
+      step
+    );
+  }
+
+  async send(
+    request: QrRequest,
+    step: QrStep,
+    signal: AbortSignal
+  ): Promise<Response> {
+    signal.throwIfAborted();
     const { url, referer, fields } = request;
-    const { host, path } = qrRoute(request);
+    const route =
+      qrRoute(request, step) ??
+      this.refuse(
+        step,
+        "Target, method or fields outside the allowlist",
+        request
+      );
     const headers = new Headers({ Accept: accept(url) });
     const cookie = cookieHeader(this.#cookies, url);
     if (cookie) {
@@ -97,19 +130,34 @@ export class QrTransport {
         headers.set("Origin", referer.origin);
       }
     }
-    const response = await this.#send(
-      url,
-      host,
-      path,
-      {
-        body: fields,
-        headers,
-        method: fields ? "POST" : "GET",
-      },
-      AbortSignal.any([signal, AbortSignal.timeout(10_000)])
-    );
-    updateCookies(this.#cookies, url, response.headers.getSetCookie(), true);
-    return response;
+    const seconds = step === "confirmation" || step === "return" ? 30 : 10;
+    const limit = this.#clock.deadline(this.#clock.now() + seconds * 1000);
+    const requestSignal = AbortSignal.any([signal, limit]);
+    try {
+      const response = await this.#send(
+        url,
+        route.host,
+        route.path,
+        {
+          body: fields,
+          headers,
+          method: fields ? "POST" : "GET",
+        },
+        requestSignal
+      );
+      updateCookies(this.#cookies, url, response.headers.getSetCookie(), true);
+      return response;
+    } catch {
+      const check = limit.aborted
+        ? `Exceeded the ${seconds}-second request deadline`
+        : "HTTP request ended without a response";
+      throw qrError(
+        "PORTAL_UNAVAILABLE",
+        "The sign-in request could not be completed.",
+        `${check}: ${qrRequestName(request)}`,
+        step
+      );
+    }
   }
 
   connect(): WebSocket {
@@ -141,14 +189,5 @@ export class QrTransport {
       { once: true }
     );
     return socket;
-  }
-
-  upgradeFailed(): void {
-    if (this.#proxy) {
-      throw qrError(
-        "QR_PROXY_UNAVAILABLE",
-        "Could not open the QR status WebSocket through the configured proxy. Check that the proxy permits WebSocket tunnels."
-      );
-    }
   }
 }

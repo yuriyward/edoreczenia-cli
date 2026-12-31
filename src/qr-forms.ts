@@ -1,7 +1,10 @@
 import { parse } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
 
-import { qrInvalid } from "./qr-routes.ts";
+import { fieldNames, qrInvalid } from "./qr-diagnostics.ts";
+import type { QrStep } from "./qr-diagnostics.ts";
+import { qrRequestName } from "./qr-routes.ts";
+import type { QrRequest } from "./qr-routes.ts";
 
 type Node = DefaultTreeAdapterTypes.Node;
 export type Element = DefaultTreeAdapterTypes.Element;
@@ -50,100 +53,210 @@ export const kindOf = (element: Element): string => {
   return element.tagName;
 };
 
+export const enabled = (control: Element): boolean => {
+  for (
+    let node: Node | null = control;
+    node;
+    node = "parentNode" in node ? node.parentNode : null
+  ) {
+    if (
+      "tagName" in node &&
+      (node === control || ["fieldset", "optgroup"].includes(node.tagName)) &&
+      attribute(node, "disabled") !== undefined
+    ) {
+      return false;
+    }
+  }
+  return true;
+};
+
 export const fieldName = (element: Element): string => {
   const name = attribute(element, "name");
-  if (
-    name === undefined ||
-    !/^[A-Za-z_][A-Za-z0-9_.:[\]-]{0,127}$/u.test(name) ||
-    /password|passwd|passcode|(?:^|[_.:-])(?:pin|otp|code|pesel)(?:$|[_.:-])/iu.test(
-      name
-    )
-  ) {
-    throw qrInvalid();
+  if (name === undefined || name === "") {
+    throw qrInvalid("A selected choice control has no field name.", "choice");
   }
   return name;
 };
 
 export interface QrForm {
-  action: URL;
+  action?: URL;
+  method?: "GET" | "POST";
   hidden: URLSearchParams;
   visible: Element[];
   labels: Element[];
 }
 
-const formTarget = (form: Element, from: URL): URL => {
-  const target = URL.parse(attribute(form, "action") ?? from.href, from);
-  const method = attribute(form, "method")?.trim().toLowerCase();
+export interface FormPage {
+  forms: QrForm[];
+  request: QrRequest;
+  status: number;
+}
+
+const formMethod = (form: Element): QrForm["method"] => {
+  const method = attribute(form, "method")?.trim().toLowerCase() ?? "get";
   const encoding = attribute(form, "enctype")?.trim().toLowerCase();
-  if (
-    !target ||
-    method !== "post" ||
-    (encoding !== undefined && encoding !== "application/x-www-form-urlencoded")
-  ) {
-    throw qrInvalid();
+  if (method === "get") {
+    return "GET";
   }
-  return target;
+  if (
+    method === "post" &&
+    (encoding === undefined || encoding === "application/x-www-form-urlencoded")
+  ) {
+    return "POST";
+  }
+  return undefined;
 };
 
-const formControls = (form: Element, page: Element[]): Element[] => {
-  const fields = page.filter((node) =>
-    ["input", "select", "button", "textarea", "object", "keygen"].includes(
-      node.tagName
-    )
-  );
-  const descendants = new Set(elements(form));
-  if (
-    fields.some(
-      (node) => !descendants.has(node) || attribute(node, "form") !== undefined
-    )
-  ) {
-    throw qrInvalid();
-  }
-  return fields;
+const belongsTo = (control: Element, form: Element): boolean => {
+  const owner = attribute(control, "form");
+  return owner === undefined || owner === attribute(form, "id");
 };
 
-export const readForm = async (
-  response: Response,
+const parseForm = (
+  form: Element,
+  labels: Element[],
+  base: URL,
   from: URL
-): Promise<QrForm> => {
-  const contentType = response.headers
-    .get("content-type")
-    ?.split(";")[0]
-    .trim();
-  if (response.status !== 200 || contentType !== "text/html") {
-    await response.body?.cancel();
-    throw qrInvalid();
-  }
-  const page = elements(parse(await response.text()));
-  const forms = page.filter((node) => node.tagName === "form");
-  if (
-    forms.length !== 1 ||
-    page.some(
-      (node) =>
-        node.tagName === "base" ||
-        (node.tagName === "fieldset" &&
-          attribute(node, "disabled") !== undefined)
-    )
-  ) {
-    throw qrInvalid();
-  }
-  const [form] = forms;
-  const action = formTarget(form, from);
+): QrForm => {
+  const controls = elements(form).filter(
+    (node) =>
+      ["input", "select", "button", "textarea", "object", "keygen"].includes(
+        node.tagName
+      ) &&
+      enabled(node) &&
+      belongsTo(node, form)
+  );
   const hidden = new URLSearchParams();
   const visible: Element[] = [];
-  for (const control of formControls(form, page)) {
+  for (const control of controls) {
     if (kindOf(control) === "hidden") {
-      if (attribute(control, "disabled") === undefined) {
-        hidden.append(fieldName(control), attribute(control, "value") ?? "");
+      const name = attribute(control, "name");
+      if (name !== undefined && name !== "") {
+        hidden.append(name, attribute(control, "value") ?? "");
       }
     } else {
       visible.push(control);
     }
   }
+  const action = attribute(form, "action")?.trim() ?? "";
   return {
-    action,
+    action: action === "" ? from : (URL.parse(action, base) ?? undefined),
     hidden,
-    labels: page.filter((node) => node.tagName === "label"),
+    labels,
+    method: formMethod(form),
     visible,
   };
+};
+
+export const readFormPage = async (
+  response: Response,
+  request: QrRequest,
+  step: QrStep
+): Promise<FormPage> => {
+  const contentType = response.headers
+    .get("content-type")
+    ?.split(";")[0]
+    .trim()
+    .toLowerCase();
+  const { status } = response;
+  const target = qrRequestName(request, status);
+  if (status !== 200 || contentType !== "text/html") {
+    await response.body?.cancel();
+    throw qrInvalid(`Expected an HTTP 200 HTML form page: ${target}`, step);
+  }
+  const body = await response.text().catch(() => {
+    throw qrInvalid(`Could not read the HTML form page: ${target}`, step);
+  });
+  const page = elements(parse(body));
+  const baseTag = page.find(
+    (node) => node.tagName === "base" && attribute(node, "href") !== undefined
+  );
+  const base =
+    baseTag === undefined
+      ? request.url
+      : (URL.parse(attribute(baseTag, "href") ?? "", request.url) ??
+        request.url);
+  const labels = page.filter((node) => node.tagName === "label");
+  const forms = page
+    .filter((node) => node.tagName === "form")
+    .map((form) => parseForm(form, labels, base, request.url));
+  return { forms, request, status };
+};
+
+const cancelWords = new Set(["cancel", "anuluj", "rezygnuj"]);
+
+export const isCancel = (form: QrForm, control: Element): boolean => {
+  const type = kindOf(control);
+  if (type === "button" || type === "reset") {
+    return true;
+  }
+  return (
+    type === "submit" &&
+    [
+      attribute(control, "name"),
+      attribute(control, "value"),
+      labelOf(control, form.labels),
+    ].some(
+      (label) =>
+        label !== undefined && cancelWords.has(label.trim().toLowerCase())
+    )
+  );
+};
+
+export const submitRequest = (
+  form: QrForm,
+  referer: URL,
+  fields = form.hidden
+): QrRequest | undefined => {
+  if (!form.action || !form.method) {
+    return undefined;
+  }
+  const url = new URL(form.action);
+  if (form.method === "GET") {
+    url.search = fields.toString();
+    return { referer, url };
+  }
+  return { fields, referer, url };
+};
+
+export const formDetails = ({ forms, request, status }: FormPage): string => {
+  const visible = forms.flatMap((form) => form.visible);
+  const fields = forms.flatMap((form) => [
+    ...form.hidden.keys(),
+    ...form.visible.map((control) => attribute(control, "name") ?? ""),
+  ]);
+  const kinds = new Set(
+    visible
+      .map(kindOf)
+      .map((kind) =>
+        [
+          "button",
+          "submit",
+          "checkbox",
+          "radio",
+          "select",
+          "text",
+          "password",
+          "email",
+          "number",
+          "textarea",
+          "reset",
+          "file",
+          "tel",
+          "url",
+          "search",
+        ].includes(kind)
+          ? kind
+          : "<other>"
+      )
+  );
+  return `${qrRequestName(request, status)}; ${forms.length} form(s), fields [${fieldNames(fields.filter(Boolean))}], controls [${[...kinds].join(", ")}]`;
+};
+
+export const automaticForm = (form: QrForm): boolean => {
+  const controls = form.visible.filter((control) => !isCancel(form, control));
+  return (
+    controls.length === 0 ||
+    (controls.length === 1 && kindOf(controls[0]) === "submit")
+  );
 };

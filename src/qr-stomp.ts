@@ -1,16 +1,7 @@
 import { record, string } from "./protocol.ts";
-import { qrError, qrInvalid } from "./qr-routes.ts";
 
 const heartbeat = 10_000;
 const maxFrame = 256 * 1024;
-
-const refused = new Set([
-  "REFUSED",
-  "REJECTED",
-  "CANCELLED",
-  "CANCELED",
-  "DENIED",
-]);
 
 export interface Scan {
   action: string;
@@ -19,20 +10,17 @@ export interface Scan {
 
 type StatusSocket = WebSocket & Partial<Pick<Bun.WebSocket, "terminate">>;
 
-const confirmed = (body: string): Scan => {
-  const { action, samlart, status, error } = record(JSON.parse(body));
-  const destination = string(action);
-  const artifact = string(samlart);
-  if (
-    refused.has(String(status).toUpperCase()) ||
-    refused.has(String(error).toUpperCase())
-  ) {
-    throw qrError("SIGN_IN_REFUSED", "The sign-in was refused in mObywatel.");
+const confirmed = (body: string): Scan | undefined => {
+  try {
+    const { action, samlart } = record(JSON.parse(body));
+    const destination = string(action);
+    const artifact = string(samlart);
+    return destination !== undefined && artifact !== undefined
+      ? { action: destination, artifact }
+      : undefined;
+  } catch {
+    return undefined;
   }
-  if (destination === undefined || artifact === undefined) {
-    throw qrInvalid();
-  }
-  return { action: destination, artifact };
 };
 
 const intervals = (headers: string) => {
@@ -55,6 +43,7 @@ class Stomp {
   readonly #socket: StatusSocket;
   readonly #topic: string;
   readonly #done: (scan?: Scan) => void;
+  readonly #subscribed: () => void;
   #state: "opening" | "connecting" | "subscribed" = "opening";
   #buffer = "";
   #output?: ReturnType<typeof setInterval>;
@@ -64,11 +53,13 @@ class Stomp {
   constructor(
     socket: StatusSocket,
     topic: string,
-    done: (scan?: Scan) => void
+    done: (scan?: Scan) => void,
+    subscribed: () => void
   ) {
     this.#socket = socket;
     this.#topic = topic;
     this.#done = done;
+    this.#subscribed = subscribed;
     this.#activity();
   }
 
@@ -79,47 +70,53 @@ class Stomp {
     }
   }
 
+  #connected(header: string): void {
+    this.#state = "subscribed";
+    const timing = intervals(header);
+    this.#idle = timing.receive * 2;
+    if (timing.send > 0) {
+      this.#output = setInterval(() => {
+        if (this.#socket.readyState === WebSocket.OPEN) {
+          write(this.#socket, "\n");
+        }
+      }, timing.send);
+    }
+    this.#activity();
+    write(
+      this.#socket,
+      `SUBSCRIBE\nid:sub-0\ndestination:/topic/${this.#topic}\n\n\0`
+    );
+    this.#subscribed();
+  }
+
   #stomp(frame: string): void {
     const split = frame.indexOf("\n\n");
     if (split === -1) {
-      throw qrInvalid();
+      return;
     }
     const header = frame.slice(0, split);
     const [command] = header.split("\n");
     if (command === "CONNECTED" && this.#state === "connecting") {
-      this.#state = "subscribed";
-      const timing = intervals(header);
-      this.#idle = timing.receive * 2;
-      if (timing.send > 0) {
-        this.#output = setInterval(() => {
-          if (this.#socket.readyState === WebSocket.OPEN) {
-            write(this.#socket, "\n");
-          }
-        }, timing.send);
-      }
-      this.#activity();
-      write(
-        this.#socket,
-        `SUBSCRIBE\nid:sub-0\ndestination:/topic/${this.#topic}\n\n\0`
-      );
+      this.#connected(header);
     } else if (command === "MESSAGE" && this.#state === "subscribed") {
       const expected = `destination:/topic/${this.#topic}`;
       const destination = header
         .split("\n")
         .find((line) => line.startsWith("destination:"));
-      if (destination !== undefined && destination !== expected) {
-        throw qrInvalid();
+      if (destination === undefined || destination === expected) {
+        const scan = confirmed(frame.slice(split + 2));
+        if (scan) {
+          this.#done(scan);
+        }
       }
-      this.#done(confirmed(frame.slice(split + 2)));
-    } else {
-      throw qrInvalid();
     }
   }
 
   #append(chunk: string): void {
     this.#buffer += chunk;
     if (this.#buffer.length > maxFrame) {
-      throw qrInvalid();
+      this.#done();
+      return;
     }
     let cut = this.#buffer.indexOf("\0");
     while (cut >= 0) {
@@ -147,13 +144,12 @@ class Stomp {
     } else if (data.startsWith("a[") && data.length <= maxFrame) {
       const frames: unknown = JSON.parse(data.slice(1));
       if (!Array.isArray(frames)) {
-        throw qrInvalid();
+        this.#done();
+        return;
       }
       for (const frame of frames) {
         this.#append(string(frame) ?? "\n");
       }
-    } else if (data !== "h") {
-      throw qrInvalid();
     }
   }
 
@@ -172,27 +168,19 @@ class Stomp {
 export const readScan = async (
   socket: WebSocket,
   topic: string,
-  signal: AbortSignal
-): Promise<{ scan?: Scan; upgraded: boolean }> => {
+  signal: AbortSignal,
+  subscribed: () => void
+): Promise<Scan | undefined> => {
   const done = Promise.withResolvers<Scan | undefined>();
-  let upgraded = false;
   const stop = () => {
     done.resolve();
   };
-  const stomp = new Stomp(socket, topic, done.resolve);
-  socket.addEventListener(
-    "open",
-    () => {
-      upgraded = true;
-    },
-    { once: true }
-  );
+  const stomp = new Stomp(socket, topic, done.resolve, subscribed);
   socket.addEventListener("message", (event) => {
     try {
-      const data = string(event.data) ?? "";
-      stomp.receive(data);
-    } catch (error) {
-      done.reject(error);
+      stomp.receive(string(event.data) ?? "");
+    } catch {
+      stop();
     }
   });
   socket.addEventListener("error", stop);
@@ -202,8 +190,7 @@ export const readScan = async (
     stop();
   }
   try {
-    const scan = await done.promise;
-    return { scan, upgraded };
+    return await done.promise;
   } finally {
     signal.removeEventListener("abort", stop);
     stomp.close();

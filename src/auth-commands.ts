@@ -4,6 +4,8 @@ import type { Command } from "commander";
 import { CliError, importCommand } from "./errors.ts";
 import { keep } from "./keep.ts";
 import type { QrClock } from "./qr-clock.ts";
+import { qrStdin } from "./qr-input.ts";
+import type { QrInput } from "./qr-input.ts";
 import { qrLogin } from "./qr-login.ts";
 import type { QrEvent, QrOptions } from "./qr-login.ts";
 import { SessionStore } from "./session-store.ts";
@@ -34,7 +36,8 @@ export const registerAuth = (
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- JSON is formatted by the CLI.
   emit: (data: unknown) => void,
   emitQr: (event: QrEvent) => Promise<void>,
-  clock: QrClock
+  clock: QrClock,
+  input: QrInput = qrStdin
 ): void => {
   const auth = program
     .command("auth")
@@ -46,17 +49,18 @@ export const registerAuth = (
       "--qr <file.png>",
       "Publish the private QR picture at this new path"
     )
-    .option("--wait <minutes>", "Time limit in minutes, up to 60", "15")
+    .option("--wait <minutes>", "Time limit in minutes, up to 25", "15")
     .option(
       "--choose <id>",
-      "Choose the option from an earlier choice_needed event"
+      "Choose an id from choice_needed, or use - to answer on stdin"
     )
     .action(async (options: QrOptions) => {
       const signedIn = await qrLogin(
         options,
         () => context().online(),
         clock,
-        emitQr
+        emitQr,
+        input
       );
       if (!signedIn) {
         throw new CommanderError(1, "qr.failed", "");
