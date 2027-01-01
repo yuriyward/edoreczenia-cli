@@ -12,7 +12,7 @@
 - Both attachment addresses returned identical bytes live, so downloads use the portal’s GET route and the gate has one attachment route to enforce.
 - Earlier live measurements establish five-minute access tokens, roughly thirty minutes of idle time and a ten-hour sign-in cap. See EXP-261231-session-length and EXP-261231-idle-session.
 
-- `auth keep` renews one saved session and emits a versioned `session_ended` result on expiry, refusal or logout. A local proxy test routed sign-in, lists and attachments through the configured proxy, then refused the connection when the proxy stopped. See EXP-261231-keep-proxy.
+- `auth keep` renews one saved session and emits a versioned `session_ended` result on expiry, refusal or logout. A live run held a session for the full ten hours and reported its end once. See EXP-270101-keeper-ten-hours. A local proxy test routed sign-in, lists and attachments through the configured proxy, then refused the connection when the proxy stopped. See EXP-261231-keep-proxy.
 - `sync` copies stable live metadata and streams content parts to disk. Offline list, get, search, changes and export can use the copy after sign-out. See EXP-261231-archive-recovery.
 - `letters open <id> --user-confirmed` saves the attempt before the request. The request has a 60-second deadline. A confirmed opening whose renewal or connection failed before dispatch is recorded as `not_sent`. A dropped connection after dispatch remains `unknown` unless the list confirms opening. See EXP-261231-confirmed-open and EXP-261231-opening-transport.
 

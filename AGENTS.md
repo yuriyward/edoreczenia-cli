@@ -11,7 +11,7 @@ Run `bun run src/cli.ts --help` and use `auth --help` or `letters --help` for co
 - Run `sync` to update the local copy. Retry after interruption. Check `complete` and folder totals for inventory coverage, and `partsFailed` for incomplete content. `changes --after <seq>` starts after the last event the caller acted on.
 - Local list, get, search and export work without a session and report the last complete sync. `letters get` includes absolute paths to stored parts. `letters export --to <folder>` creates a new private folder with `index.md`, linked letters and a list of missing parts.
 - Use the `nextCursor` from `letters list --live` to continue its folder. `LETTER_UNOPENED` returns the available list state. Opening a letter can start a legal deadline.
-- Only pass `letters open <id> --user-confirmed` after the owner approves opening that exact letter in the current conversation. Check the live list after an `unknown` outcome. After `opened` with `saved: false`, run `sync`.
+- Only pass `letters open <id> --user-confirmed` for letters the owner agreed to open in the current conversation. The permission covers what the owner said: one letter, several, or all unopened ones. Run the command once per letter without asking again for each. Check the live list after an `unknown` outcome. After `opened` with `saved: false`, run `sync`.
 - `letters download <id> --to <folder>` creates a new private folder. Check the receipt’s `complete` field and the separate ZIP status. Use a fresh folder to retry.
 
 ## Maintaining it

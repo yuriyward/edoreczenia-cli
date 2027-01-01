@@ -20,7 +20,7 @@ How does the tool keep an agent from opening or sending a letter the owner did n
 
 ## Outcome
 
-`letters open` and `drafts send` refuse to run without `--user-confirmed`. The flag is the agent's statement that the owner agreed to open this letter, or approved this exact text and recipient, in the current conversation. The tool checks only that the flag is there. No other command can request the content of an unopened letter: every request must be on a closed list, and content requests need proof that the letter is already opened. The tool never repeats an open or a send by itself.
+`letters open` and `drafts send` refuse to run without `--user-confirmed`. The flag is the agent's statement that the owner agreed to open this letter, by itself or as one of several or all unopened letters, or approved this exact text and recipient, in the current conversation. The tool checks only that the flag is there. No other command can request the content of an unopened letter: every request must be on a closed list, and content requests need proof that the letter is already opened. The tool never repeats an open or a send by itself.
 
 ## Alternatives
 

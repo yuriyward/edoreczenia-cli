@@ -6,7 +6,7 @@ This is an unofficial tool. It uses the same back end as the official site, whic
 
 ## Why opening needs a flag
 
-Opening a letter confirms delivery to the sender and can start a legal deadline. It cannot be undone. So `sync`, `list`, `get`, `search`, `export` and `download` never ask the portal for the content of an unopened letter: they show who sent it, the subject and the dates. Only `letters open <id> --user-confirmed` opens one, one letter at a time.
+Opening a letter confirms delivery to the sender and can start a legal deadline. It cannot be undone. So `sync`, `list`, `get`, `search`, `export` and `download` never ask the portal for the content of an unopened letter: they show who sent it, the subject and the dates. Only `letters open <id> --user-confirmed` opens one. If you told the agent to open several letters or all of them, it runs the command once for each.
 
 The tool cannot check that you agreed. The flag is the agent's statement that you did.
 
